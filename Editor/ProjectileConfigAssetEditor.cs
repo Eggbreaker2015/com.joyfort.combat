@@ -10,6 +10,9 @@ namespace Combat.Unity.Editor
         public override void OnInspectorGUI()
         {
             serializedObject.Update();
+            EditorGUILayout.PropertyField(serializedObject.FindProperty("_category"));
+            EditorGUILayout.PropertyField(
+                serializedObject.FindProperty("_wallInteraction"));
             EditorGUILayout.PropertyField(serializedObject.FindProperty("_behavior"));
             SerializedProperty hitPolicy = serializedObject.FindProperty("_hitPolicyMode");
             EditorGUILayout.PropertyField(hitPolicy);

@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using Combat.Core.Battle;
 using NUnit.Framework;
@@ -19,54 +20,129 @@ namespace Combat.Tests.Core
         {
             var commands = new List<BattleInputCommand>
             {
-                BattleInputCommand.Auto(new UnitId(1))
+                TestOrders.Automatic(new UnitId(1))
             };
 
             var frame = new BattleInputFrame(commands);
-            commands.Add(BattleInputCommand.Auto(new UnitId(2)));
+            commands.Add(TestOrders.Automatic(new UnitId(2)));
 
             Assert.AreEqual(1, frame.Commands.Count);
-            Assert.AreEqual(BattleInputCommandType.Auto, frame.Commands[0].Type);
+            Assert.AreEqual(
+                BattleInputCommandType.SetUnitOrder,
+                frame.Commands[0].Type);
             Assert.AreEqual(new UnitId(1), frame.Commands[0].UnitId);
         }
 
         [Test]
-        public void AutoCommand_StoresUnitId()
+        public void AutomaticOrderCommand_StoresUnitIdAndOrder()
         {
-            BattleInputCommand command = BattleInputCommand.Auto(new UnitId(7));
+            BattleInputCommand command = TestOrders.Automatic(new UnitId(7));
 
-            Assert.AreEqual(BattleInputCommandType.Auto, command.Type);
+            Assert.AreEqual(
+                BattleInputCommandType.SetUnitOrder,
+                command.Type);
             Assert.AreEqual(new UnitId(7), command.UnitId);
+            Assert.AreEqual(
+                BattleUnitOrder.Automatic(),
+                command.Order);
         }
 
         [Test]
-        public void HoldCommand_StoresUnitId()
+        public void HoldOrderCommand_StoresInterruptionPolicy()
         {
-            BattleInputCommand command = BattleInputCommand.Hold(new UnitId(7));
+            BattleInputCommand command = TestOrders.Hold(new UnitId(7));
 
-            Assert.AreEqual(BattleInputCommandType.Hold, command.Type);
+            Assert.AreEqual(
+                BattleInputCommandType.SetUnitOrder,
+                command.Type);
             Assert.AreEqual(new UnitId(7), command.UnitId);
+            Assert.AreEqual(
+                BattleActionInterruptionMode.Interrupt,
+                command.InterruptionMode);
         }
 
         [Test]
-        public void FocusTargetCommand_StoresSourceAndTargetUnitIds()
+        public void FocusTargetOrderCommand_StoresTargetInOrder()
         {
-            BattleInputCommand command = BattleInputCommand.FocusTarget(new UnitId(7), new UnitId(9));
+            BattleInputCommand command = TestOrders.FocusTarget(new UnitId(7), new UnitId(9));
 
-            Assert.AreEqual(BattleInputCommandType.FocusTarget, command.Type);
+            Assert.AreEqual(
+                BattleInputCommandType.SetUnitOrder,
+                command.Type);
             Assert.AreEqual(new UnitId(7), command.UnitId);
-            Assert.AreEqual(new UnitId(9), command.TargetUnitId);
+            Assert.AreEqual(
+                new UnitId(9),
+                command.Order.FocusTargetUnitId);
         }
 
         [Test]
-        public void UseAbilityCommand_StoresAbilityIndexAndTargetUnitId()
+        public void UseAbilityRequest_StoresAbilityIndexAndTargetUnitId()
         {
-            BattleInputCommand command = BattleInputCommand.UseAbility(new UnitId(7), abilityIndex: 2, targetUnitId: new UnitId(9));
+            BattleInputCommand command = TestOrders.UseAbilityRequest(new UnitId(7), abilityIndex: 2, targetUnitId: new UnitId(9));
 
-            Assert.AreEqual(BattleInputCommandType.UseAbility, command.Type);
+            Assert.AreEqual(
+                BattleInputCommandType.UseAbilityRequest,
+                command.Type);
             Assert.AreEqual(new UnitId(7), command.UnitId);
             Assert.AreEqual(2, command.AbilityIndex);
             Assert.AreEqual(new UnitId(9), command.TargetUnitId);
+        }
+
+        [Test]
+        public void Constructor_RejectsDuplicateOrdersForSameUnit()
+        {
+            var unitId = new UnitId(7);
+
+            Assert.Throws<ArgumentException>(
+                () => new BattleInputFrame(
+                    new[]
+                    {
+                        TestOrders.Automatic(unitId),
+                        TestOrders.Hold(unitId)
+                    }));
+        }
+
+        [Test]
+        public void Constructor_RejectsDuplicateAbilityRequestsForSameUnit()
+        {
+            var unitId = new UnitId(7);
+
+            Assert.Throws<ArgumentException>(
+                () => new BattleInputFrame(
+                    new[]
+                    {
+                        TestOrders.UseAbilityRequest(unitId, 0, new UnitId(8)),
+                        TestOrders.UseAbilityRequest(unitId, 1, new UnitId(9))
+                    }));
+        }
+
+        [Test]
+        public void Constructor_AllowsOneOrderAndOneAbilityRequestForSameUnit()
+        {
+            var unitId = new UnitId(7);
+
+            var frame = new BattleInputFrame(
+                new[]
+                {
+                    TestOrders.Hold(unitId),
+                    TestOrders.UseAbilityRequest(unitId, 0, new UnitId(8))
+                });
+
+            Assert.AreEqual(2, frame.Commands.Count);
+        }
+
+        [Test]
+        public void Constructor_RejectsTwoPersistentControlCommandsForSameUnit()
+        {
+            var unitId = new UnitId(7);
+
+            Assert.Throws<ArgumentException>(
+                () => new BattleInputFrame(
+                    new[]
+                    {
+                        BattleInputCommand.Garrison(unitId),
+                        TestOrders.Automatic(unitId)
+                    }));
         }
     }
 }

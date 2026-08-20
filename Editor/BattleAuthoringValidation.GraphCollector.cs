@@ -57,6 +57,11 @@ namespace Combat.Unity.Editor
             }
 
             abilities.Add(ability);
+            CollectStatusConditionReferences(
+                ability.ActivationConditions,
+                statuses,
+                projectileEmitters,
+                areaEffects);
             CollectAbilityEffectFrames(ability.EffectFrames, statuses, projectileEmitters, areaEffects);
         }
 

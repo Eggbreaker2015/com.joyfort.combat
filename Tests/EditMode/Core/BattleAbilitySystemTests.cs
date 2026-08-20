@@ -8,6 +8,148 @@ namespace Combat.Tests.Core
     public sealed class BattleAbilitySystemTests
     {
         [Test]
+        public void Run_DoesNotQueueEnemyAbilityThroughBlockingWall()
+        {
+            var world = new BattleWorld(BlockingWall(0.5f));
+            SpawnCombatant(
+                world,
+                new UnitId(1),
+                new TeamId(1),
+                BattleVector2.Zero,
+                new[] { TestCombatants.AbilitySpawn("shot", 2f, 1, 0) });
+            SpawnCombatant(
+                world,
+                new UnitId(2),
+                new TeamId(2),
+                new BattleVector2(1f, 0f),
+                new AbilitySpawnData[0]);
+            Assert.That(world.TryFindEntity(new UnitId(1), out EntityId source), Is.True);
+            Assert.That(world.TryFindEntity(new UnitId(2), out EntityId target), Is.True);
+            world.TargetComponents.Set(source, new TargetComponent(target));
+
+            AbilitySystem.Run(world);
+
+            Assert.That(world.CommandBuffer.ActionCommands, Is.Empty);
+        }
+
+        [Test]
+        public void Run_QueuesEnemyAbilityThatExplicitlyIgnoresLineOfSight()
+        {
+            var world = new BattleWorld(BlockingWall(0.5f));
+            var ignoredLos = new AbilitySpawnData(
+                "lightning",
+                BattleScalar.FromFloat(2f),
+                cooldownTicks: 1,
+                windupTicks: 0,
+                recoveryTicks: 0,
+                AbilityTargetSelection.CurrentEnemyTarget,
+                TestCombatants.EffectFrameData(
+                    0,
+                    new[] { BattleEffectData.Damage(2) }),
+                lineOfSightMode: AbilityLineOfSightMode.Ignored);
+            SpawnCombatant(
+                world,
+                new UnitId(1),
+                new TeamId(1),
+                BattleVector2.Zero,
+                new[] { ignoredLos });
+            SpawnCombatant(
+                world,
+                new UnitId(2),
+                new TeamId(2),
+                new BattleVector2(1f, 0f),
+                new AbilitySpawnData[0]);
+            Assert.That(world.TryFindEntity(new UnitId(1), out EntityId source), Is.True);
+            Assert.That(world.TryFindEntity(new UnitId(2), out EntityId target), Is.True);
+            world.TargetComponents.Set(source, new TargetComponent(target));
+
+            AbilitySystem.Run(world);
+
+            Assert.That(world.CommandBuffer.ActionCommands, Has.Count.EqualTo(1));
+        }
+
+        [Test]
+        public void Run_AutomaticallyAcquiresBlockedEnemyForAbilityThatIgnoresLineOfSight()
+        {
+            var world = new BattleWorld(BlockingWall(0.5f));
+            var ignoredLos = new AbilitySpawnData(
+                "lightning",
+                BattleScalar.FromFloat(2f),
+                cooldownTicks: 1,
+                windupTicks: 0,
+                recoveryTicks: 0,
+                AbilityTargetSelection.CurrentEnemyTarget,
+                TestCombatants.EffectFrameData(
+                    0,
+                    new[] { BattleEffectData.Damage(2) }),
+                lineOfSightMode: AbilityLineOfSightMode.Ignored);
+            SpawnCombatant(
+                world,
+                new UnitId(1),
+                new TeamId(1),
+                BattleVector2.Zero,
+                new[] { ignoredLos });
+            SpawnCombatant(
+                world,
+                new UnitId(2),
+                new TeamId(2),
+                new BattleVector2(1f, 0f),
+                new AbilitySpawnData[0]);
+            Assert.That(world.TryFindEntity(new UnitId(1), out EntityId source), Is.True);
+            Assert.That(world.TryFindEntity(new UnitId(2), out EntityId target), Is.True);
+
+            TargetingSystem.Run(world);
+            AbilitySystem.Run(world);
+
+            Assert.That(world.TargetComponents.Get(source).Target, Is.EqualTo(target));
+            Assert.That(world.CommandBuffer.ActionCommands, Has.Count.EqualTo(1));
+            Assert.That(world.CommandBuffer.ActionCommands[0].AbilityIndex, Is.EqualTo(1));
+        }
+
+        [Test]
+        public void Targeting_ReleasesBlockedEnemyAfterIgnoredLineOfSightUsesAreExhausted()
+        {
+            var world = new BattleWorld(BlockingWall(0.5f));
+            var ignoredLos = new AbilitySpawnData(
+                "limited-lightning",
+                BattleScalar.FromFloat(2f),
+                cooldownTicks: 1,
+                windupTicks: 0,
+                recoveryTicks: 0,
+                AbilityTargetSelection.CurrentEnemyTarget,
+                TestCombatants.EffectFrameData(
+                    0,
+                    new[] { BattleEffectData.Damage(1) }),
+                maxUsesPerBattle: 1,
+                lineOfSightMode: AbilityLineOfSightMode.Ignored);
+            SpawnCombatant(
+                world,
+                new UnitId(1),
+                new TeamId(1),
+                BattleVector2.Zero,
+                new[] { ignoredLos });
+            SpawnCombatant(
+                world,
+                new UnitId(2),
+                new TeamId(2),
+                new BattleVector2(1f, 0f),
+                new AbilitySpawnData[0]);
+            Assert.That(world.TryFindEntity(new UnitId(1), out EntityId source), Is.True);
+            Assert.That(world.TryFindEntity(new UnitId(2), out EntityId target), Is.True);
+
+            TargetingSystem.Run(world);
+            Assert.That(world.TargetComponents.Get(source).Target, Is.EqualTo(target));
+            world.AbilityComponents.Set(
+                source,
+                world.AbilityComponents.Get(source)
+                    .WithAbilityUsesRemaining(1, 0));
+
+            TargetingSystem.Run(world);
+
+            Assert.That(world.TargetComponents.Get(source).Target.IsValid, Is.False);
+        }
+
+        [Test]
         public void Run_QueuesFirstReadyAbility()
         {
             var world = new BattleWorld();
@@ -23,6 +165,79 @@ namespace Combat.Tests.Core
             BattleActionCommand action = world.CommandBuffer.ActionCommands[0];
             Assert.AreEqual(BattleActionType.UseAbility, action.Type);
             Assert.AreEqual(1, action.AbilityIndex);
+        }
+
+        [Test]
+        public void Run_SkipsAbilityWhoseActivationConditionFailsForSelectedTarget()
+        {
+            BattleConditionProgram requiresWoundedTarget = BattleConditionCompiler.Compile(
+                new BattleConditionGroup(
+                    BattleConditionMatchMode.All,
+                    new[]
+                    {
+                        BattleConditionDefinition.Compare(
+                            BattleConditionOperandDefinition.HealthPercent(BattleConditionSubject.Target),
+                            BattleConditionComparison.Less,
+                            BattleConditionOperandDefinition.LiteralPercentBasisPoints(6000))
+                    }));
+            var world = new BattleWorld();
+            SpawnCombatant(
+                world,
+                new UnitId(1),
+                new TeamId(1),
+                BattleVector2.Zero,
+                new[]
+                {
+                    new AbilitySpawnData(
+                        "mend",
+                        BattleScalar.FromInt(5),
+                        cooldownTicks: 0,
+                        windupTicks: 0,
+                        recoveryTicks: 0,
+                        AbilityTargetSelection.LowestHealthAlly,
+                        TestCombatants.EffectFrameData(0, new[] { BattleEffectData.Heal(4) }),
+                        activationCondition: requiresWoundedTarget)
+                });
+            SpawnCombatant(world, new UnitId(2), new TeamId(2), new BattleVector2(1f, 0f), new AbilitySpawnData[0]);
+
+            AbilitySystem.Run(world, null, null, new BattleTick(1));
+
+            Assert.AreEqual(0, world.CommandBuffer.ActionCommands.Count);
+        }
+
+        [Test]
+        public void Run_DoesNotQueueAbilityAfterUseLimitIsExhausted()
+        {
+            var world = new BattleWorld();
+            SpawnCombatant(
+                world,
+                new UnitId(1),
+                new TeamId(1),
+                BattleVector2.Zero,
+                new[]
+                {
+                    new AbilitySpawnData(
+                        "limited",
+                        BattleScalar.FromInt(2),
+                        cooldownTicks: 0,
+                        windupTicks: 0,
+                        recoveryTicks: 0,
+                        AbilityTargetSelection.CurrentEnemyTarget,
+                        TestCombatants.EffectFrameData(0, new[] { BattleEffectData.Damage(1) }),
+                        maxUsesPerBattle: 1)
+                },
+                basicAbility: TestCombatants.AbilitySpawn("basic", 0f, 1, 0));
+            SpawnCombatant(world, new UnitId(2), new TeamId(2), new BattleVector2(1f, 0f), new AbilitySpawnData[0]);
+            Assert.IsTrue(world.TryFindEntity(new UnitId(1), out EntityId source));
+            Assert.IsTrue(world.TryFindEntity(new UnitId(2), out EntityId target));
+            world.TargetComponents.Set(source, new TargetComponent(target));
+            world.AbilityComponents.Set(
+                source,
+                world.AbilityComponents.Get(source).WithAbilityUsesRemaining(1, 0));
+
+            AbilitySystem.Run(world, null, null, new BattleTick(1));
+
+            Assert.AreEqual(0, world.CommandBuffer.ActionCommands.Count);
         }
 
         [Test]
@@ -114,7 +329,7 @@ namespace Combat.Tests.Core
         }
 
         [Test]
-        public void Run_HoldIntentTicksCooldownButDoesNotQueueAction()
+        public void Run_DisabledEngagementTicksCooldownButDoesNotQueueAction()
         {
             var world = new BattleWorld();
             SpawnCombatant(world, new UnitId(1), new TeamId(1), new BattleVector2(0f, 0f), new[] { TestCombatants.AbilitySpawn("slash", 2f, 6, 3) });
@@ -122,7 +337,9 @@ namespace Combat.Tests.Core
             world.TryFindEntity(new UnitId(1), out EntityId source);
             world.TryFindEntity(new UnitId(2), out EntityId target);
             world.TargetComponents.Set(source, new TargetComponent(target));
-            world.IntentComponents.Set(source, new IntentComponent(BattleIntent.Hold(source)));
+            world.UnitOrderComponents.Set(
+                source,
+                TestOrders.Active(BattleUnitOrder.Hold()));
             world.AbilityComponents.Set(source, world.AbilityComponents.Get(source).WithAbilityCooldownRemainingTicks(1, 1));
 
             AbilitySystem.Run(world);
@@ -132,7 +349,7 @@ namespace Combat.Tests.Core
         }
 
         [Test]
-        public void Run_UseAbilityIntentQueuesRequestedReadyAbility()
+        public void Run_UseAbilityRequestQueuesRequestedReadyAbility()
         {
             var world = new BattleWorld();
             SpawnCombatant(
@@ -149,7 +366,11 @@ namespace Combat.Tests.Core
             world.TryFindEntity(new UnitId(1), out EntityId source);
             world.TryFindEntity(new UnitId(2), out EntityId target);
             world.TargetComponents.Set(source, new TargetComponent(target));
-            world.IntentComponents.Set(source, new IntentComponent(BattleIntent.UseAbility(source, abilityIndex: 2, target: target)));
+            world.UnitActionRequestComponents.Set(
+                source,
+                new UnitActionRequestComponent(
+                    abilityIndex: 2,
+                    target));
 
             AbilitySystem.Run(world);
 
@@ -160,7 +381,7 @@ namespace Combat.Tests.Core
         }
 
         [Test]
-        public void Run_UseAbilityIntentInvalidTargetDoesNotFallbackToAutoAbility()
+        public void Run_UseAbilityRequestInvalidTargetDoesNotFallbackToAutomaticAbility()
         {
             var world = new BattleWorld();
             SpawnCombatant(world, new UnitId(1), new TeamId(1), new BattleVector2(0f, 0f), new[] { TestCombatants.AbilitySpawn("slash", 2f, 6, 3) });
@@ -168,7 +389,11 @@ namespace Combat.Tests.Core
             world.TryFindEntity(new UnitId(1), out EntityId source);
             world.TryFindEntity(new UnitId(2), out EntityId target);
             world.TargetComponents.Set(source, new TargetComponent(target));
-            world.IntentComponents.Set(source, new IntentComponent(BattleIntent.UseAbility(source, abilityIndex: 1, target: default)));
+            world.UnitActionRequestComponents.Set(
+                source,
+                new UnitActionRequestComponent(
+                    abilityIndex: 1,
+                    target: default));
 
             AbilitySystem.Run(world);
 
@@ -248,6 +473,132 @@ namespace Combat.Tests.Core
             BattleActionCommand action = world.CommandBuffer.ActionCommands[0];
             Assert.AreEqual(1, action.AbilityIndex);
             Assert.AreEqual(woundedInRangeAlly, action.Target);
+        }
+
+        [Test]
+        public void Run_LowestHealthAllyAbilityTargetsLowestHealthPercentageWoundedAlly()
+        {
+            var world = new BattleWorld();
+            SpawnCombatant(
+                world,
+                new UnitId(1),
+                new TeamId(1),
+                BattleVector2.Zero,
+                new[]
+                {
+                    new AbilitySpawnData(
+                        "mend",
+                        BattleScalar.FromFloat(5f),
+                        cooldownTicks: 1,
+                        windupTicks: 0,
+                        recoveryTicks: 0,
+                        AbilityTargetSelection.LowestHealthAlly,
+                        TestCombatants.EffectFrameData(
+                            0,
+                            new[] { BattleEffectData.Heal(4) }))
+                });
+            SpawnCombatant(
+                world,
+                new UnitId(2),
+                new TeamId(2),
+                new BattleVector2(4f, 0f),
+                new AbilitySpawnData[0]);
+            SpawnCombatant(
+                world,
+                new UnitId(3),
+                new TeamId(1),
+                new BattleVector2(1f, 0f),
+                new AbilitySpawnData[0],
+                maxHealth: 90);
+            SpawnCombatant(
+                world,
+                new UnitId(4),
+                new TeamId(1),
+                new BattleVector2(2f, 0f),
+                new AbilitySpawnData[0],
+                maxHealth: 145);
+            Assert.IsTrue(
+                world.TryFindEntity(
+                    new UnitId(1),
+                    out EntityId source));
+            Assert.IsTrue(
+                world.TryFindEntity(
+                    new UnitId(2),
+                    out EntityId enemyTarget));
+            Assert.IsTrue(
+                world.TryFindEntity(
+                    new UnitId(4),
+                    out EntityId woundedGuardian));
+            world.HealthComponents.Set(
+                woundedGuardian,
+                new HealthComponent(100));
+            world.TargetComponents.Set(
+                source,
+                new TargetComponent(enemyTarget));
+
+            AbilitySystem.Run(world);
+
+            Assert.AreEqual(
+                1,
+                world.CommandBuffer.ActionCommands.Count);
+            BattleActionCommand action =
+                world.CommandBuffer.ActionCommands[0];
+            Assert.AreEqual(1, action.AbilityIndex);
+            Assert.AreEqual(woundedGuardian, action.Target);
+        }
+
+        [Test]
+        public void Run_LowestHealthAllyAbilityDoesNotCastWhenAllAlliesAreFull()
+        {
+            var world = new BattleWorld();
+            SpawnCombatant(
+                world,
+                new UnitId(1),
+                new TeamId(1),
+                BattleVector2.Zero,
+                new[]
+                {
+                    new AbilitySpawnData(
+                        "mend",
+                        BattleScalar.FromFloat(5f),
+                        cooldownTicks: 1,
+                        windupTicks: 0,
+                        recoveryTicks: 0,
+                        AbilityTargetSelection.LowestHealthAlly,
+                        TestCombatants.EffectFrameData(
+                            0,
+                            new[] { BattleEffectData.Heal(4) }))
+                });
+            SpawnCombatant(
+                world,
+                new UnitId(2),
+                new TeamId(2),
+                new BattleVector2(4f, 0f),
+                new AbilitySpawnData[0]);
+            SpawnCombatant(
+                world,
+                new UnitId(3),
+                new TeamId(1),
+                new BattleVector2(1f, 0f),
+                new AbilitySpawnData[0],
+                maxHealth: 10);
+            Assert.IsTrue(
+                world.TryFindEntity(
+                    new UnitId(1),
+                    out EntityId source));
+            Assert.IsTrue(
+                world.TryFindEntity(
+                    new UnitId(2),
+                    out EntityId enemyTarget));
+            world.TargetComponents.Set(
+                source,
+                new TargetComponent(enemyTarget));
+
+            AbilitySystem.Run(world);
+
+            Assert.AreEqual(
+                0,
+                world.CommandBuffer.ActionCommands.Count);
         }
 
         [Test]
@@ -336,7 +687,8 @@ namespace Combat.Tests.Core
             TeamId teamId,
             BattleVector2 position,
             IReadOnlyList<AbilitySpawnData> abilities,
-            AbilitySpawnData? basicAbility = null)
+            AbilitySpawnData? basicAbility = null,
+            int maxHealth = 20)
         {
             world.CommandBuffer.SpawnCombatant(new SpawnCombatantCommand(
                 unitId,
@@ -344,12 +696,27 @@ namespace Combat.Tests.Core
                     teamId,
                     "melee",
                     position,
-                    maxHealth: 20,
+                    maxHealth,
                     radius: BattleScalar.FromFloat(0.25f),
                     moveSpeed: BattleScalar.Zero,
                     basicAbility: basicAbility ?? TestCombatants.AbilitySpawn("basic-slash", 2f, 1, 2),
                     abilities: abilities)));
             world.FlushSpawnCombatantCommands(new EventBuffer<BattleEvent>(), new EventSequence(), new BattleTick(0));
+        }
+
+        private static BattleSpatialMapDefinition BlockingWall(float x)
+        {
+            return new BattleSpatialMapDefinition(new[]
+            {
+                new BattleSpatialEntryDefinition(
+                    stableId: 1,
+                    shapeType: BattleSpatialShapeType.Aabb,
+                    center: new BattleVector2(x, 0f),
+                    radius: BattleScalar.Zero,
+                    size: new BattleVector2(0.2f, 2f),
+                    categoryBits: BattleSpatialCategories.Blocking,
+                    maskBits: uint.MaxValue)
+            });
         }
 
         private static int CountEvents(EventStream<BattleEvent> events, BattleEventType type)

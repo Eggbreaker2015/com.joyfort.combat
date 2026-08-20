@@ -19,7 +19,14 @@ namespace Combat.Core.Battle
             int maxStacks,
             StatusStackPolicy stackPolicy,
             IReadOnlyList<BattleModifierInstance> modifiers,
-            IReadOnlyList<BattleTriggerInstance> triggers)
+            IReadOnlyList<BattleTriggerInstance> triggers,
+            int barrierCapacity = 0,
+            StatusTargetingOverride targetingOverride = StatusTargetingOverride.None,
+            int targetingPriority = 0,
+            int barrierMaximumBasisPoints = 0,
+            BattleScalar potency = default,
+            StatusControlEffect controlEffect = StatusControlEffect.None,
+            int controlProtectionTicks = 0)
         {
             Id = string.IsNullOrWhiteSpace(id) ? throw new ArgumentException("Status id is required.", nameof(id)) : id;
             Polarity = polarity;
@@ -27,10 +34,26 @@ namespace Combat.Core.Battle
             PeriodicDamage = periodicDamage >= 0 ? periodicDamage : throw new ArgumentOutOfRangeException(nameof(periodicDamage));
             MaxStacks = maxStacks > 0 ? maxStacks : throw new ArgumentOutOfRangeException(nameof(maxStacks));
             StackPolicy = ValidateStackPolicy(stackPolicy);
+            BarrierCapacity = barrierCapacity >= 0
+                ? barrierCapacity
+                : throw new ArgumentOutOfRangeException(nameof(barrierCapacity));
+            if (BarrierCapacity > 0 && MaxStacks != 1)
+            {
+                throw new ArgumentException("Barrier statuses require MaxStacks to be 1.", nameof(maxStacks));
+            }
+            TargetingOverride = StatusDefinition.ValidateTargetingOverride(targetingOverride);
+            TargetingPriority = targetingPriority >= 0
+                ? targetingPriority
+                : throw new ArgumentOutOfRangeException(nameof(targetingPriority));
+            BarrierMaximumBasisPoints = barrierMaximumBasisPoints;
+            Potency = potency;
+            ControlEffect = StatusDefinition.ValidateControlEffect(controlEffect);
+            ControlProtectionTicks = controlProtectionTicks;
             _modifiers = CopyModifiers(modifiers);
             _readOnlyModifiers = new ReadOnlyCollection<BattleModifierInstance>(_modifiers);
             _triggers = CopyTriggers(triggers);
             _readOnlyTriggers = new ReadOnlyCollection<BattleTriggerInstance>(_triggers);
+            ValidateExtendedRules();
         }
 
         public string Id { get; }
@@ -39,6 +62,20 @@ namespace Combat.Core.Battle
         public int PeriodicDamage { get; }
         public int MaxStacks { get; }
         public StatusStackPolicy StackPolicy { get; }
+        public int BarrierCapacity { get; }
+        public bool HasBarrier => BarrierCapacity > 0;
+        public StatusTargetingOverride TargetingOverride { get; }
+        public int TargetingPriority { get; }
+        public int BarrierMaximumBasisPoints { get; }
+        public BattleScalar Potency { get; }
+        public StatusControlEffect ControlEffect { get; }
+        public StatusControlCategory ControlCategory =>
+            ControlEffect == StatusControlEffect.None
+                ? StatusControlCategory.None
+                : StatusControlCategory.Controlled;
+        public BattleActionLocks ControlLocks =>
+            StatusDefinition.ResolveControlLocks(ControlEffect);
+        public int ControlProtectionTicks { get; }
         public IReadOnlyList<BattleModifierInstance> Modifiers => _readOnlyModifiers ?? EmptyModifiers;
         public IReadOnlyList<BattleTriggerInstance> Triggers => _readOnlyTriggers ?? EmptyTriggers;
 
@@ -65,7 +102,14 @@ namespace Combat.Core.Battle
                 status.MaxStacks,
                 status.StackPolicy,
                 modifiers,
-                triggers);
+                triggers,
+                status.BarrierCapacity,
+                status.TargetingOverride,
+                status.TargetingPriority,
+                status.BarrierMaximumBasisPoints,
+                status.Potency,
+                status.ControlEffect,
+                status.ControlProtectionTicks);
         }
 
         private static BattleModifierInstance[] CopyModifiers(IReadOnlyList<BattleModifierInstance> modifiers)
@@ -128,9 +172,64 @@ namespace Combat.Core.Battle
             switch (stackPolicy)
             {
                 case StatusStackPolicy.RefreshDurationAndAddStack:
+                case StatusStackPolicy.RefreshDuration:
+                case StatusStackPolicy.KeepStrongerAndRefreshDuration:
+                case StatusStackPolicy.AddBarrierAndRefreshDuration:
                     return stackPolicy;
                 default:
                     throw new ArgumentOutOfRangeException(nameof(stackPolicy), stackPolicy, "Unsupported status stack policy.");
+            }
+        }
+
+        private void ValidateExtendedRules()
+        {
+            if (Potency < BattleScalar.Zero)
+            {
+                throw new ArgumentOutOfRangeException(nameof(Potency));
+            }
+
+            if ((BarrierCapacity == 0 && BarrierMaximumBasisPoints != 0)
+                || (BarrierCapacity > 0
+                    && (StackPolicy != StatusStackPolicy.AddBarrierAndRefreshDuration
+                        || BarrierMaximumBasisPoints <= 0
+                        || BarrierMaximumBasisPoints > 10000)))
+            {
+                throw new ArgumentException("Invalid barrier status configuration.");
+            }
+
+            if (StackPolicy == StatusStackPolicy.KeepStrongerAndRefreshDuration
+                && (MaxStacks != 1 || Potency <= BattleScalar.Zero))
+            {
+                throw new ArgumentException(
+                    "KeepStrongerAndRefreshDuration requires MaxStacks 1 and positive potency.");
+            }
+
+            if (StackPolicy != StatusStackPolicy.RefreshDurationAndAddStack
+                && MaxStacks != 1)
+            {
+                throw new ArgumentException(
+                    "Only RefreshDurationAndAddStack supports MaxStacks greater than 1.");
+            }
+
+            if (ControlProtectionTicks < 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(ControlProtectionTicks));
+            }
+
+            if (ControlEffect == StatusControlEffect.None)
+            {
+                if (ControlProtectionTicks != 0)
+                {
+                    throw new ArgumentException(
+                        "Only controlled statuses can grant control protection.");
+                }
+            }
+            else if (StackPolicy != StatusStackPolicy.RefreshDuration
+                || MaxStacks != 1
+                || HasBarrier)
+            {
+                throw new ArgumentException(
+                    "Controlled statuses require RefreshDuration, MaxStacks 1, and no barrier.");
             }
         }
     }

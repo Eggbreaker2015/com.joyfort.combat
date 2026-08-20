@@ -176,6 +176,13 @@ namespace Combat.Core.Battle
                         ResolveSubject(operand.Subject, context),
                         ResolveSubject(operand.OtherSubject, context),
                         out value);
+                case BattleConditionOperandOp.NearbyUnitCount:
+                    return TryEvaluateNearbyUnitCount(
+                        context.World,
+                        ResolveSubject(operand.Subject, context),
+                        operand.NearbyUnitTeamFilter,
+                        operand.ScalarValue,
+                        out value);
                 default:
                     throw new ArgumentOutOfRangeException(
                         nameof(operand),
@@ -233,6 +240,46 @@ namespace Combat.Core.Battle
             }
 
             value = BattleConditionValue.Scalar(BattleVector2.DistanceScalar(position.Position, otherPosition.Position));
+            return true;
+        }
+
+        private static bool TryEvaluateNearbyUnitCount(
+            BattleWorld world,
+            EntityId subject,
+            BattleNearbyUnitTeamFilter teamFilter,
+            BattleScalar radius,
+            out BattleConditionValue value)
+        {
+            value = default;
+            if (!BattleUnitQuery.TryGetAliveUnit(world, subject, out BattleUnitQueryResult centerUnit))
+            {
+                return false;
+            }
+
+            BattleTargetTeamFilter runtimeFilter;
+            switch (teamFilter)
+            {
+                case BattleNearbyUnitTeamFilter.Allies:
+                    runtimeFilter = BattleTargetTeamFilter.Allies;
+                    break;
+                case BattleNearbyUnitTeamFilter.Enemies:
+                    runtimeFilter = BattleTargetTeamFilter.Enemies;
+                    break;
+                case BattleNearbyUnitTeamFilter.AllUnits:
+                    runtimeFilter = BattleTargetTeamFilter.AllUnits;
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(teamFilter), teamFilter, "Unsupported nearby-unit team filter.");
+            }
+
+            value = BattleConditionValue.Int(
+                BattleUnitQuery.CountAliveUnitsInRadius(
+                    world,
+                    centerUnit.TeamId,
+                    runtimeFilter,
+                    centerUnit.Position,
+                    radius,
+                    excludedEntity: subject));
             return true;
         }
 

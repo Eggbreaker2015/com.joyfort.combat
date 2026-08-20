@@ -9,8 +9,9 @@ namespace Combat.Runtime.Runner
     /// Owns one headless battle simulation and exposes its rule outputs without
     /// dispatching presentation commands.
     /// </summary>
-    public sealed class BattleInstance
+    public sealed class BattleInstance : IBattleRuntimeSnapshotSource
     {
+        private readonly BattleSimulation _simulation;
         private readonly BattleEventLogger _eventLogger;
         private int _outputRevision;
         private int _committedDiagnosticsRevision;
@@ -46,7 +47,7 @@ namespace Combat.Runtime.Runner
             CombatLogger logger,
             bool deferInitialDiagnostics)
         {
-            Simulation = new BattleSimulation(config);
+            _simulation = new BattleSimulation(config);
             _eventLogger = new BattleEventLogger(logger);
             Result = new BattleResult(false, default);
             InitialOutput = CaptureCurrentOutput();
@@ -56,7 +57,10 @@ namespace Combat.Runtime.Runner
             }
         }
 
-        public BattleSimulation Simulation { get; }
+        public BattleTick CurrentTick => _simulation.CurrentTick;
+        public float SecondsPerTick => _simulation.SecondsPerTick;
+        public int MaxTicks => _simulation.MaxTicks;
+        public bool IsFinished => _simulation.IsFinished;
         public BattleResult Result { get; private set; }
 
         /// <summary>
@@ -68,7 +72,14 @@ namespace Combat.Runtime.Runner
 
         public UnitId SpawnCombatant(InitialCombatantSpawn spawn)
         {
-            return Simulation.SpawnCombatant(spawn);
+            return _simulation.SpawnCombatant(spawn);
+        }
+
+        public bool TryGetUnitRuntimeSnapshot(
+            UnitId unitId,
+            out UnitRuntimeSnapshot snapshot)
+        {
+            return _simulation.TryGetUnitRuntimeSnapshot(unitId, out snapshot);
         }
 
         /// <summary>
@@ -126,7 +137,7 @@ namespace Combat.Runtime.Runner
             StatusDefinition status,
             out BattleStepOutput output)
         {
-            bool applied = Simulation.ApplyStatus(sourceUnitId, targetUnitId, status);
+            bool applied = _simulation.ApplyStatus(sourceUnitId, targetUnitId, status);
             output = CaptureCurrentOutput();
             return applied;
         }
@@ -141,7 +152,7 @@ namespace Combat.Runtime.Runner
             int amount,
             out BattleStepOutput output)
         {
-            bool healed = Simulation.HealUnit(sourceUnitId, targetUnitId, amount);
+            bool healed = _simulation.HealUnit(sourceUnitId, targetUnitId, amount);
             output = CaptureCurrentOutput();
             return healed;
         }
@@ -165,7 +176,7 @@ namespace Combat.Runtime.Runner
         /// </summary>
         public BattleStepOutput TickOnceWithDeferredDiagnostics(BattleInputFrame inputFrame)
         {
-            Simulation.Step(inputFrame);
+            _simulation.Step(inputFrame);
             return CaptureCurrentOutput();
         }
 
@@ -181,12 +192,12 @@ namespace Combat.Runtime.Runner
             }
 
             _committedDiagnosticsRevision = _outputRevision;
-            _eventLogger.Log(Simulation.Events);
+            _eventLogger.Log(_simulation.Events);
         }
 
         private BattleStepOutput CaptureCurrentOutput()
         {
-            EventStream<BattleEvent> events = Simulation.Events;
+            EventStream<BattleEvent> events = _simulation.Events;
             for (var i = 0; i < events.Count; i++)
             {
                 BattleEvent battleEvent = events[i];
@@ -197,7 +208,7 @@ namespace Combat.Runtime.Runner
             }
 
             _outputRevision++;
-            return new BattleStepOutput(Simulation.CurrentTick, events, Result);
+            return new BattleStepOutput(_simulation.CurrentTick, events, Result);
         }
     }
 

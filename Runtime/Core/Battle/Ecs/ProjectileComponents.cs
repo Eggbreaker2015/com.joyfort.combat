@@ -203,6 +203,82 @@ namespace Combat.Core.Battle
         {
         }
 
+        public ProjectileComponent(
+            ProjectileId projectileId,
+            EntityId source,
+            TeamId teamId,
+            BattleVector2 position,
+            BattleVector2 velocity,
+            BattleScalar radius,
+            int lifetimeRemainingTicks,
+            ProjectileBehavior behavior,
+            ProjectileHitPolicy hitPolicy,
+            IReadOnlyList<BattleEffectData> impactEffects,
+            BattleTick activateOnTick,
+            ProjectileCategory category,
+            EntityId lockedTarget,
+            UnitId lockedTargetUnitId,
+            BattleVector2 lastValidTargetPosition,
+            ProjectileWallInteraction wallInteraction = ProjectileWallInteraction.Blocked)
+            : this(
+                projectileId,
+                source,
+                teamId,
+                position,
+                velocity,
+                radius,
+                lifetimeRemainingTicks,
+                behavior,
+                hitPolicy,
+                CopyImpactEffects(impactEffects),
+                activateOnTick,
+                category,
+                lockedTarget,
+                lockedTargetUnitId,
+                lastValidTargetPosition,
+                wallInteraction)
+        {
+        }
+
+        private ProjectileComponent(
+            ProjectileId projectileId,
+            EntityId source,
+            TeamId teamId,
+            BattleVector2 position,
+            BattleVector2 velocity,
+            BattleScalar radius,
+            int lifetimeRemainingTicks,
+            ProjectileBehavior behavior,
+            ProjectileHitPolicy hitPolicy,
+            BattleEffectData[] impactEffects,
+            BattleTick activateOnTick,
+            ProjectileCategory category,
+            EntityId lockedTarget,
+            UnitId lockedTargetUnitId,
+            BattleVector2 lastValidTargetPosition,
+            ProjectileWallInteraction wallInteraction)
+            : this(
+                projectileId,
+                source,
+                teamId,
+                position,
+                velocity,
+                radius,
+                lifetimeRemainingTicks,
+                behavior,
+                hitPolicy,
+                impactEffects,
+                new ReadOnlyCollection<BattleEffectData>(impactEffects),
+                Array.Empty<UnitId>(),
+                activateOnTick,
+                category,
+                lockedTarget,
+                lockedTargetUnitId,
+                lastValidTargetPosition,
+                wallInteraction)
+        {
+        }
+
         private ProjectileComponent(
             ProjectileId projectileId,
             EntityId source,
@@ -228,7 +304,12 @@ namespace Combat.Core.Battle
                 impactEffects,
                 new ReadOnlyCollection<BattleEffectData>(impactEffects),
                 Array.Empty<UnitId>(),
-                activateOnTick)
+                activateOnTick,
+                ProjectileCategory.WorldTrajectory,
+                default,
+                default,
+                default,
+                ProjectileWallInteraction.Blocked)
         {
         }
 
@@ -245,7 +326,12 @@ namespace Combat.Core.Battle
             BattleEffectData[] impactEffects,
             ReadOnlyCollection<BattleEffectData> readOnlyImpactEffects,
             UnitId[] hitTargetIds,
-            BattleTick activateOnTick)
+            BattleTick activateOnTick,
+            ProjectileCategory category,
+            EntityId lockedTarget,
+            UnitId lockedTargetUnitId,
+            BattleVector2 lastValidTargetPosition,
+            ProjectileWallInteraction wallInteraction)
         {
             ProjectileId = projectileId;
             Source = source;
@@ -256,6 +342,22 @@ namespace Combat.Core.Battle
             LifetimeRemainingTicks = lifetimeRemainingTicks > 0 ? lifetimeRemainingTicks : throw new ArgumentOutOfRangeException(nameof(lifetimeRemainingTicks));
             Behavior = behavior;
             HitPolicy = ProjectileHitPolicy.CopyValidated(hitPolicy);
+            Category = ValidateCategory(category);
+            WallInteraction = ValidateWallInteraction(wallInteraction);
+            if (Category == ProjectileCategory.LockedTarget
+                && (!lockedTarget.IsValid
+                    || lockedTargetUnitId.Value <= 0
+                    || velocity.SqrMagnitudeScalar <= BattleScalar.Zero
+                    || HitPolicy.Mode != ProjectileHitPolicyMode.DestroyOnFirstHit))
+            {
+                throw new ArgumentException(
+                    "Locked-target projectiles require an original target and DestroyOnFirstHit.",
+                    nameof(category));
+            }
+
+            LockedTarget = lockedTarget;
+            LockedTargetUnitId = lockedTargetUnitId;
+            LastValidTargetPosition = lastValidTargetPosition;
             _impactEffects = impactEffects ?? throw new ArgumentNullException(nameof(impactEffects));
             _readOnlyImpactEffects = readOnlyImpactEffects ?? throw new ArgumentNullException(nameof(readOnlyImpactEffects));
             _hitTargetIds = hitTargetIds ?? throw new ArgumentNullException(nameof(hitTargetIds));
@@ -276,6 +378,11 @@ namespace Combat.Core.Battle
         public int LifetimeRemainingTicks { get; }
         public ProjectileBehavior Behavior { get; }
         public ProjectileHitPolicy HitPolicy { get; }
+        public ProjectileCategory Category { get; }
+        public ProjectileWallInteraction WallInteraction { get; }
+        public EntityId LockedTarget { get; }
+        public UnitId LockedTargetUnitId { get; }
+        public BattleVector2 LastValidTargetPosition { get; }
         public int HitCount => _hitTargetIds?.Length ?? 0;
         public bool CanHitMoreTargets => HitCount < HitPolicy.MaxHitCount;
         public IReadOnlyList<BattleEffectData> ImpactEffects => _readOnlyImpactEffects ?? EmptyImpactEffects;
@@ -285,7 +392,57 @@ namespace Combat.Core.Battle
 
         public ProjectileComponent WithPositionAndLifetime(BattleVector2 position, int lifetimeRemainingTicks)
         {
-            return new ProjectileComponent(ProjectileId, Source, TeamId, position, Velocity, Radius, lifetimeRemainingTicks, Behavior, HitPolicy, _impactEffects, _readOnlyImpactEffects, _hitTargetIds, ActivateOnTick);
+            return new ProjectileComponent(
+                ProjectileId,
+                Source,
+                TeamId,
+                position,
+                Velocity,
+                Radius,
+                lifetimeRemainingTicks,
+                Behavior,
+                HitPolicy,
+                _impactEffects,
+                _readOnlyImpactEffects,
+                _hitTargetIds,
+                ActivateOnTick,
+                Category,
+                LockedTarget,
+                LockedTargetUnitId,
+                LastValidTargetPosition,
+                WallInteraction);
+        }
+
+        public ProjectileComponent WithLockedTargetState(
+            BattleVector2 position,
+            BattleVector2 lastValidTargetPosition,
+            int lifetimeRemainingTicks)
+        {
+            if (Category != ProjectileCategory.LockedTarget)
+            {
+                throw new InvalidOperationException(
+                    $"Projectile {ProjectileId.Value} is not locked-target.");
+            }
+
+            return new ProjectileComponent(
+                ProjectileId,
+                Source,
+                TeamId,
+                position,
+                Velocity,
+                Radius,
+                lifetimeRemainingTicks,
+                Behavior,
+                HitPolicy,
+                _impactEffects,
+                _readOnlyImpactEffects,
+                _hitTargetIds,
+                ActivateOnTick,
+                Category,
+                LockedTarget,
+                LockedTargetUnitId,
+                lastValidTargetPosition,
+                WallInteraction);
         }
 
         public bool HasHitTarget(UnitId targetUnitId)
@@ -322,7 +479,50 @@ namespace Combat.Core.Battle
             }
 
             hitTargetIds[hitCount] = targetUnitId;
-            return new ProjectileComponent(ProjectileId, Source, TeamId, Position, Velocity, Radius, LifetimeRemainingTicks, Behavior, HitPolicy, _impactEffects, _readOnlyImpactEffects, hitTargetIds, ActivateOnTick);
+            return new ProjectileComponent(
+                ProjectileId,
+                Source,
+                TeamId,
+                Position,
+                Velocity,
+                Radius,
+                LifetimeRemainingTicks,
+                Behavior,
+                HitPolicy,
+                _impactEffects,
+                _readOnlyImpactEffects,
+                hitTargetIds,
+                ActivateOnTick,
+                Category,
+                LockedTarget,
+                LockedTargetUnitId,
+                LastValidTargetPosition,
+                WallInteraction);
+        }
+
+        private static ProjectileCategory ValidateCategory(ProjectileCategory category)
+        {
+            switch (category)
+            {
+                case ProjectileCategory.WorldTrajectory:
+                case ProjectileCategory.LockedTarget:
+                    return category;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(category));
+            }
+        }
+
+        private static ProjectileWallInteraction ValidateWallInteraction(
+            ProjectileWallInteraction wallInteraction)
+        {
+            switch (wallInteraction)
+            {
+                case ProjectileWallInteraction.Blocked:
+                case ProjectileWallInteraction.Ignored:
+                    return wallInteraction;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(wallInteraction));
+            }
         }
 
         private static BattleEffectData[] CreateImpactEffectData(IReadOnlyList<BattleEffectDefinition> impactEffects)

@@ -238,6 +238,39 @@ namespace Combat.Tests.Runtime
         }
 
         [Test]
+        public void Dispatch_DamageAbsorbedStoresTypedBarrierPayload()
+        {
+            var sink = new RecordingVisualCommandSink();
+            var dispatcher = new VisualCommandDispatcher(sink);
+            var events = new EventBuffer<BattleEvent>();
+            events.Write(BattleEvent.DamageAbsorbed(
+                sequence: 1,
+                tick: new BattleTick(3),
+                sourceUnitId: new UnitId(1),
+                targetUnitId: new UnitId(2),
+                amount: 5,
+                statusId: "guardian-barrier",
+                statusPolarity: StatusPolarity.Buff,
+                barrierRemaining: 7,
+                context: BattleEffectContext.Ability(
+                    "strike",
+                    BattleEffectType.Damage)));
+
+            dispatcher.Dispatch(events.AsStream());
+
+            Assert.AreEqual(1, sink.Commands.Count);
+            VisualCommand command = sink.Commands[0];
+            Assert.AreEqual(VisualCommandType.PlayBarrier, command.Type);
+            BarrierViewSnapshot payload =
+                command.GetPayload<BarrierViewSnapshot>();
+            Assert.AreEqual(new UnitId(1), payload.SourceUnitId);
+            Assert.AreEqual(new UnitId(2), payload.TargetUnitId);
+            Assert.AreEqual(5, payload.Amount);
+            Assert.AreEqual("guardian-barrier", payload.BarrierStatusId);
+            Assert.AreEqual(7, payload.Remaining);
+        }
+
+        [Test]
         public void GetPayload_RejectsWrongPayloadType()
         {
             VisualCommand command = VisualCommand.MoveUnit(new UnitId(3), new BattleVector2(1f, 2f));
@@ -450,7 +483,8 @@ namespace Combat.Tests.Runtime
                 new ProjectileId(3),
                 new TeamId(1),
                 new UnitId(7),
-                new BattleVector2(1f, 2f)));
+                new BattleVector2(1f, 2f),
+                ProjectileCategory.LockedTarget));
             events.Write(BattleEvent.ProjectileMoved(
                 2,
                 new BattleTick(1),
@@ -467,6 +501,11 @@ namespace Combat.Tests.Runtime
             Assert.AreEqual(VisualCommandType.CreateProjectile, viewport.Commands[0].Type);
             Assert.AreEqual(new ProjectileId(3), viewport.Commands[0].ProjectileId);
             Assert.AreEqual(new BattleVector2(1f, 2f), viewport.Commands[0].Position);
+            Assert.AreEqual(
+                ProjectileCategory.LockedTarget,
+                viewport.Commands[0]
+                    .GetPayload<ProjectileViewSnapshot>()
+                    .Category);
             Assert.AreEqual(VisualCommandType.MoveProjectile, viewport.Commands[1].Type);
             Assert.AreEqual(VisualCommandType.DestroyProjectile, viewport.Commands[2].Type);
         }
@@ -534,6 +573,43 @@ namespace Combat.Tests.Runtime
             Assert.AreEqual(new UnitId(1), viewport.Commands[0].UnitId);
             Assert.AreEqual(new UnitId(2), viewport.Commands[0].TargetUnitId);
             Assert.AreEqual(new BattleVector2(4f, 5f), viewport.Commands[0].Position);
+        }
+
+        [Test]
+        public void Dispatch_UnitOrderFacts_DoNotCreateVisualCommands()
+        {
+            var viewport = new RecordingCombatViewPort();
+            var dispatcher = new VisualCommandDispatcher(viewport);
+            var events = new EventBuffer<BattleEvent>();
+            var unitId = new UnitId(1);
+            var teamId = new TeamId(1);
+            BattleUnitOrder order = BattleUnitOrder.Hold();
+            events.Write(BattleEvent.UnitOrderAccepted(
+                1,
+                new BattleTick(1),
+                unitId,
+                teamId,
+                2,
+                order));
+            events.Write(BattleEvent.UnitOrderCompleted(
+                2,
+                new BattleTick(1),
+                unitId,
+                teamId,
+                2,
+                order));
+            events.Write(BattleEvent.UnitOrderRejected(
+                3,
+                new BattleTick(1),
+                unitId,
+                teamId,
+                2,
+                BattleUnitOrder.FocusTarget(new UnitId(9)),
+                UnitOrderRejectionReason.InvalidFocusTarget));
+
+            dispatcher.Dispatch(events.AsStream());
+
+            Assert.AreEqual(0, viewport.Commands.Count);
         }
 
         private sealed class RecordingVisualCommandSink : IVisualCommandSink

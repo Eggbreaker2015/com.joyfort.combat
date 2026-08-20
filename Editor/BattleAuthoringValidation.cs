@@ -260,6 +260,26 @@ namespace Combat.Unity.Editor
                             $"initialSpawns[{spawnIndex}].combatant",
                             $"{ScenarioLabel(scenario)} initialSpawns[{spawnIndex}].combatant is missing a combatant reference.");
                     }
+
+                    if (spawns[spawnIndex].CurrentHealth <= 0)
+                    {
+                        report.AddError(
+                            scenario,
+                            $"initialSpawns[{spawnIndex}].currentHealth",
+                            $"{ScenarioLabel(scenario)} initialSpawns[{spawnIndex}].currentHealth must be positive.");
+                    }
+
+                    float initialSkillCooldownSeconds =
+                        spawns[spawnIndex].InitialSkillCooldownSeconds;
+                    if (initialSkillCooldownSeconds < 0f
+                        || float.IsNaN(initialSkillCooldownSeconds)
+                        || float.IsInfinity(initialSkillCooldownSeconds))
+                    {
+                        report.AddError(
+                            scenario,
+                            $"initialSpawns[{spawnIndex}].initialSkillCooldownSeconds",
+                            $"{ScenarioLabel(scenario)} initialSpawns[{spawnIndex}].initialSkillCooldownSeconds must be non-negative and finite.");
+                    }
                 }
             }
         }
@@ -303,7 +323,51 @@ namespace Combat.Unity.Editor
                 ValidateDuplicateStats(report, combatant);
                 ValidateCombatantAbilities(report, combatant);
                 ValidateCombatantTargetingBehavior(report, combatant);
+                ValidateCombatantControlResistance(report, combatant);
             }
+        }
+
+        private static void ValidateCombatantControlResistance(
+            BattleAuthoringValidationReport report,
+            CombatantConfigAsset combatant)
+        {
+            if (!combatant.ControlResistanceEnabled)
+            {
+                return;
+            }
+
+            ValidatePercentInRange(
+                report,
+                combatant,
+                "initialControlDurationPercent",
+                combatant.InitialControlDurationPercent,
+                requirePositive: true);
+            ValidatePercentInRange(
+                report,
+                combatant,
+                "controlResistancePerApplicationPercent",
+                combatant.ControlResistancePerApplicationPercent,
+                requirePositive: false);
+            ValidatePercentInRange(
+                report,
+                combatant,
+                "minimumControlDurationPercent",
+                combatant.MinimumControlDurationPercent,
+                requirePositive: true);
+            if (combatant.MinimumControlDurationPercent
+                > combatant.InitialControlDurationPercent)
+            {
+                report.AddError(
+                    combatant,
+                    "minimumControlDurationPercent",
+                    $"{AssetLabel(combatant)} minimumControlDurationPercent must not exceed initialControlDurationPercent.");
+            }
+
+            ValidatePositiveFiniteSeconds(
+                report,
+                combatant,
+                "controlResistanceWindowSeconds",
+                combatant.ControlResistanceWindowSeconds);
         }
 
         private static void ValidateCombatantTargetingBehavior(
@@ -374,6 +438,24 @@ namespace Combat.Unity.Editor
                     report.AddError(ability, "recoverySeconds", $"{AbilityLabel(ability)} recoverySeconds must be non-negative.");
                 }
 
+                if (ability.MaxUsesPerBattle < 0)
+                {
+                    report.AddError(ability, "maxUsesPerBattle", $"{AbilityLabel(ability)} maxUsesPerBattle must be non-negative.");
+                }
+
+                switch (ability.LineOfSightMode)
+                {
+                    case AbilityLineOfSightMode.Required:
+                    case AbilityLineOfSightMode.Ignored:
+                        break;
+                    default:
+                        report.AddError(
+                            ability,
+                            "lineOfSightMode",
+                            $"{AbilityLabel(ability)} lineOfSightMode has unsupported AbilityLineOfSightMode '{ability.LineOfSightMode}'.");
+                        break;
+                }
+
                 ValidateAbilityEffectFrames(report, ability);
             }
         }
@@ -435,6 +517,11 @@ namespace Combat.Unity.Editor
                     continue;
                 }
 
+                if (areaEffect.MaxTargets < 0)
+                {
+                    report.AddError(areaEffect, "maxTargets", $"{AssetLabel(areaEffect)} maxTargets must be non-negative.");
+                }
+
                 ValidateAreaEffectAsset(
                     report,
                     areaEffect,
@@ -465,6 +552,22 @@ namespace Combat.Unity.Editor
                     report.AddError(status, $"{StatusLabel(status)}.StackPolicy", $"Status StackPolicy '{status.StackPolicy}' is unsupported.");
                 }
 
+                if (status.BarrierCapacity < 0)
+                {
+                    report.AddError(status, $"{StatusLabel(status)}.BarrierCapacity", "Status BarrierCapacity must be non-negative.");
+                }
+                else if (status.BarrierCapacity > 0 && status.MaxStacks != 1)
+                {
+                    report.AddError(status, $"{StatusLabel(status)}.MaxStacks", "Barrier statuses require MaxStacks to be 1.");
+                }
+
+                ValidateStatusPolicyShape(report, status);
+
+                if (status.TargetingPriority < 0)
+                {
+                    report.AddError(status, $"{StatusLabel(status)}.TargetingPriority", "Status TargetingPriority must be non-negative.");
+                }
+
                 ValidateStatusModifiers(report, status);
                 ValidateStatusTriggers(report, status);
             }
@@ -486,9 +589,146 @@ namespace Combat.Unity.Editor
             switch (stackPolicy)
             {
                 case StatusStackPolicy.RefreshDurationAndAddStack:
+                case StatusStackPolicy.RefreshDuration:
+                case StatusStackPolicy.KeepStrongerAndRefreshDuration:
+                case StatusStackPolicy.AddBarrierAndRefreshDuration:
                     return true;
                 default:
                     return false;
+            }
+        }
+
+        private static void ValidateStatusPolicyShape(
+            BattleAuthoringValidationReport report,
+            StatusConfigAsset status)
+        {
+            ValidatePercentInRange(
+                report,
+                status,
+                $"{StatusLabel(status)}.BarrierMaximumPercent",
+                status.BarrierMaximumPercent,
+                requirePositive: false);
+
+            if (float.IsNaN(status.Potency) || float.IsInfinity(status.Potency))
+            {
+                report.AddError(
+                    status,
+                    $"{StatusLabel(status)}.Potency",
+                    "Status Potency must be finite.");
+            }
+            else if (status.Potency < 0f)
+            {
+                report.AddError(
+                    status,
+                    $"{StatusLabel(status)}.Potency",
+                    "Status Potency must be non-negative.");
+            }
+
+            if (status.StackPolicy != StatusStackPolicy.RefreshDurationAndAddStack
+                && status.MaxStacks != 1)
+            {
+                report.AddError(
+                    status,
+                    $"{StatusLabel(status)}.MaxStacks",
+                    "Only RefreshDurationAndAddStack supports MaxStacks greater than 1.");
+            }
+
+            bool hasBarrier = status.BarrierCapacity > 0;
+            if (hasBarrier
+                && (status.StackPolicy != StatusStackPolicy.AddBarrierAndRefreshDuration
+                    || status.BarrierMaximumPercent <= 0f))
+            {
+                report.AddError(
+                    status,
+                    $"{StatusLabel(status)}.StackPolicy",
+                    "Barrier statuses require AddBarrierAndRefreshDuration and a positive BarrierMaximumPercent.");
+            }
+            else if (!hasBarrier && status.BarrierMaximumPercent != 0f)
+            {
+                report.AddError(
+                    status,
+                    $"{StatusLabel(status)}.BarrierMaximumPercent",
+                    "BarrierMaximumPercent requires a positive BarrierCapacity.");
+            }
+
+            if (status.StackPolicy == StatusStackPolicy.KeepStrongerAndRefreshDuration
+                && (status.MaxStacks != 1 || status.Potency <= 0f))
+            {
+                report.AddError(
+                    status,
+                    $"{StatusLabel(status)}.Potency",
+                    "KeepStrongerAndRefreshDuration requires MaxStacks 1 and positive Potency.");
+            }
+
+            if (!IsSupportedStatusControlEffect(status.ControlEffect))
+            {
+                report.AddError(
+                    status,
+                    $"{StatusLabel(status)}.ControlEffect",
+                    $"Status ControlEffect '{status.ControlEffect}' is unsupported.");
+                return;
+            }
+
+            if (float.IsNaN(status.ControlProtectionSeconds)
+                || float.IsInfinity(status.ControlProtectionSeconds)
+                || status.ControlProtectionSeconds < 0f)
+            {
+                report.AddError(
+                    status,
+                    $"{StatusLabel(status)}.ControlProtectionSeconds",
+                    "Status ControlProtectionSeconds must be finite and non-negative.");
+                return;
+            }
+
+            bool controlled = status.ControlEffect != StatusControlEffect.None;
+            if (controlled
+                && (status.StackPolicy != StatusStackPolicy.RefreshDuration
+                    || status.MaxStacks != 1
+                    || hasBarrier
+                    || status.ControlProtectionSeconds <= 0f))
+            {
+                report.AddError(
+                    status,
+                    $"{StatusLabel(status)}.ControlEffect",
+                    "Controlled statuses require RefreshDuration, MaxStacks 1, no barrier, and positive ControlProtectionSeconds.");
+            }
+            else if (!controlled && status.ControlProtectionSeconds != 0f)
+            {
+                report.AddError(
+                    status,
+                    $"{StatusLabel(status)}.ControlProtectionSeconds",
+                    "ControlProtectionSeconds requires a control effect.");
+            }
+        }
+
+        private static bool IsSupportedStatusControlEffect(
+            StatusControlEffect controlEffect)
+        {
+            switch (controlEffect)
+            {
+                case StatusControlEffect.None:
+                case StatusControlEffect.Root:
+                case StatusControlEffect.Stun:
+                    return true;
+                default:
+                    return false;
+            }
+        }
+
+        private static void ValidatePercentInRange(
+            BattleAuthoringValidationReport report,
+            Object asset,
+            string path,
+            float value,
+            bool requirePositive)
+        {
+            if (float.IsNaN(value) || float.IsInfinity(value))
+            {
+                report.AddError(asset, path, $"{AssetLabel(asset)} {path} must be finite.");
+            }
+            else if (value < 0f || value > 100f || requirePositive && value <= 0f)
+            {
+                report.AddError(asset, path, $"{AssetLabel(asset)} {path} must be between {(requirePositive ? "0 (exclusive)" : "0")} and 100.");
             }
         }
 
@@ -909,6 +1149,17 @@ namespace Combat.Unity.Editor
             }
 
             ValidateProjectileConfig(report, emitter.Projectile, "projectile");
+            if (emitter.Projectile.Category == ProjectileCategory.LockedTarget
+                && (emitter.Pattern.Type != ProjectilePatternType.Single
+                    || emitter.Pattern.DirectionMode !=
+                        ProjectileDirectionMode.TargetDirection))
+            {
+                report.AddError(
+                    emitter,
+                    $"{path}.pattern",
+                    $"{AssetLabel(emitter)} {path}.pattern must be a single target-direction pattern for locked-target projectiles.");
+            }
+
             ValidateBattleEffects(
                 report,
                 emitter.Projectile,
@@ -984,6 +1235,23 @@ namespace Combat.Unity.Editor
 
         private static void ValidateProjectileConfig(BattleAuthoringValidationReport report, ProjectileConfigAsset projectile, string path)
         {
+            ValidateProjectileCategory(
+                report,
+                projectile,
+                projectile.Category,
+                $"{path}.category");
+            switch (projectile.WallInteraction)
+            {
+                case ProjectileWallInteraction.Blocked:
+                case ProjectileWallInteraction.Ignored:
+                    break;
+                default:
+                    report.AddError(
+                        projectile,
+                        $"{path}.wallInteraction",
+                        $"{AssetLabel(projectile)} {path}.wallInteraction has unsupported ProjectileWallInteraction '{projectile.WallInteraction}'.");
+                    break;
+            }
             ValidateProjectileBehavior(report, projectile, projectile.Behavior, $"{path}.behavior");
             ValidateProjectileHitPolicy(
                 report,
@@ -991,6 +1259,15 @@ namespace Combat.Unity.Editor
                 projectile.HitPolicyMode,
                 projectile.MaxHitCount,
                 $"{path}.hitPolicy");
+            if (projectile.Category == ProjectileCategory.LockedTarget
+                && projectile.HitPolicyMode !=
+                    ProjectileHitPolicyMode.DestroyOnFirstHit)
+            {
+                report.AddError(
+                    projectile,
+                    $"{path}.hitPolicy",
+                    $"{AssetLabel(projectile)} {path}.hitPolicy must be DestroyOnFirstHit for locked-target projectiles.");
+            }
 
             if (projectile.Radius <= 0f || float.IsNaN(projectile.Radius) || float.IsInfinity(projectile.Radius))
             {
@@ -1006,6 +1283,26 @@ namespace Combat.Unity.Editor
             if (projectile.ImpactEffects == null || projectile.ImpactEffects.Length <= 0)
             {
                 report.AddError(projectile, $"{path}.impactEffects", $"{AssetLabel(projectile)} {path}.impactEffects requires at least one effect.");
+            }
+        }
+
+        private static void ValidateProjectileCategory(
+            BattleAuthoringValidationReport report,
+            Object asset,
+            ProjectileCategory category,
+            string path)
+        {
+            switch (category)
+            {
+                case ProjectileCategory.WorldTrajectory:
+                case ProjectileCategory.LockedTarget:
+                    break;
+                default:
+                    report.AddError(
+                        asset,
+                        path,
+                        $"{AssetLabel(asset)} {path} has unsupported ProjectileCategory '{category}'.");
+                    break;
             }
         }
 

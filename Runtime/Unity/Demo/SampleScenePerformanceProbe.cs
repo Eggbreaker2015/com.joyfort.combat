@@ -131,12 +131,12 @@ namespace Combat.Unity.Demo
             }
 
             RecordFrame();
-            if (_battle != null && !_battle.Simulation.IsFinished)
+            if (_battle != null && !_battle.IsFinished)
             {
                 _battle.TickOnce(BattleInputFrame.Empty);
             }
 
-            BattleTick = _battle?.Simulation.CurrentTick.Value ?? 0;
+            BattleTick = _battle?.CurrentTick.Value ?? 0;
             BattleFinished = _battle?.Result.IsFinished ?? false;
             WinningTeamId = _battle?.Result.WinningTeamId.Value ?? 0;
 

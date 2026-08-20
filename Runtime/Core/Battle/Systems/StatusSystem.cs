@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using Combat.Foundation.Events;
 
@@ -29,6 +30,16 @@ namespace Combat.Core.Battle
                 }
 
                 StatusComponent component = world.StatusComponents.Get(owner);
+                int controlProtectionRemainingTicks = Math.Max(
+                    0,
+                    component.ControlProtectionRemainingTicks - 1);
+                int controlResistanceRemainingTicks = Math.Max(
+                    0,
+                    component.ControlResistanceRemainingTicks - 1);
+                int controlResistanceApplications =
+                    controlResistanceRemainingTicks == 0
+                        ? 0
+                        : component.ControlResistanceApplications;
                 var nextStatuses = new List<StatusInstance>(component.Statuses.Count);
                 for (var statusIndex = 0; statusIndex < component.Statuses.Count; statusIndex++)
                 {
@@ -40,10 +51,16 @@ namespace Combat.Core.Battle
                     {
                         if (status.PeriodicDamage > 0 && world.IsAliveUnit(status.Source))
                         {
+                            long stackedDamage =
+                                (long)status.PeriodicDamage
+                                * status.StackCount;
+                            int periodicDamage = stackedDamage >= int.MaxValue
+                                ? int.MaxValue
+                                : (int)stackedDamage;
                             world.CommandBuffer.QueueEffect(BattleEffectCommand.Damage(
                                 status.Source,
                                 owner,
-                                status.PeriodicDamage,
+                                periodicDamage,
                                 BattleEffectContext.Status(status.Id, BattleEffectType.Damage)));
                         }
 
@@ -65,12 +82,33 @@ namespace Combat.Core.Battle
 
                 if (nextStatuses.Count == 0)
                 {
-                    world.StatusComponents.Remove(owner);
+                    if (controlProtectionRemainingTicks == 0
+                        && controlResistanceRemainingTicks == 0)
+                    {
+                        world.StatusComponents.Remove(owner);
+                    }
+                    else
+                    {
+                        world.StatusComponents.Set(
+                            owner,
+                            new StatusComponent(
+                                nextStatuses,
+                                controlProtectionRemainingTicks,
+                                controlResistanceApplications,
+                                controlResistanceRemainingTicks));
+                    }
+
                     BattleStatResolver.ClampHealthToEffectiveMax(world, owner);
                     continue;
                 }
 
-                world.StatusComponents.Set(owner, component.WithStatuses(nextStatuses));
+                world.StatusComponents.Set(
+                    owner,
+                    new StatusComponent(
+                        nextStatuses,
+                        controlProtectionRemainingTicks,
+                        controlResistanceApplications,
+                        controlResistanceRemainingTicks));
                 BattleStatResolver.ClampHealthToEffectiveMax(world, owner);
             }
         }

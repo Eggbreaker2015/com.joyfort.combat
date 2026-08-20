@@ -60,7 +60,11 @@ namespace Combat.Unity.Authoring
         [SerializeField] private float _windupSeconds = 0f;
         [SerializeField] private float _recoverySeconds = 0f;
         [SerializeField] private AbilityTargetSelection _targetSelection = AbilityTargetSelection.CurrentEnemyTarget;
+        [SerializeField] private AbilityLineOfSightMode _lineOfSightMode = AbilityLineOfSightMode.Required;
         [SerializeField] private BattleActionLocks _actionLocks = AbilityDefinition.DefaultActionLocks;
+        [SerializeField] private int _maxUsesPerBattle;
+        [SerializeField] private BattleConditionMatchMode _activationConditionMatchMode = BattleConditionMatchMode.All;
+        [SerializeField] private BattleConditionConfig[] _activationConditions = Array.Empty<BattleConditionConfig>();
         [SerializeField] private AbilityEffectFrameConfig[] _effectFrames =
         {
             new AbilityEffectFrameConfig(
@@ -79,7 +83,12 @@ namespace Combat.Unity.Authoring
         public float WindupSeconds => _windupSeconds;
         public float RecoverySeconds => _recoverySeconds;
         public AbilityTargetSelection TargetSelection => _targetSelection;
+        public AbilityLineOfSightMode LineOfSightMode => _lineOfSightMode;
         public BattleActionLocks ActionLocks => _actionLocks;
+        public int MaxUsesPerBattle => _maxUsesPerBattle;
+        public BattleConditionMatchMode ActivationConditionMatchMode => _activationConditionMatchMode;
+        public IReadOnlyList<BattleConditionConfig> ActivationConditions =>
+            _activationConditions ?? Array.Empty<BattleConditionConfig>();
         public IReadOnlyList<AbilityEffectFrameConfig> EffectFrames => _effectFrames ?? Array.Empty<AbilityEffectFrameConfig>();
     }
 }

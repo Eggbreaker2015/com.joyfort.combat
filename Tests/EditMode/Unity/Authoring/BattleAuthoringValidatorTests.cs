@@ -270,6 +270,60 @@ namespace Combat.Tests.Unity.Authoring
         }
 
         [Test]
+        public void ValidateScenarioGraph_RejectsNonPositiveInitialCurrentHealth()
+        {
+            BattleScenarioAsset scenario = CreateAsset<BattleScenarioAsset>("InvalidHealthScenario");
+            SetScenario(
+                scenario,
+                ticksPerSecond: 30,
+                maxTicks: 60,
+                new SpawnSpec(1, null, Vector2.zero));
+            Apply(scenario, serialized =>
+            {
+                serialized.FindProperty("_initialSpawns")
+                    .GetArrayElementAtIndex(0)
+                    .FindPropertyRelative("_currentHealth")
+                    .intValue = 0;
+            });
+
+            BattleAuthoringValidationReport report =
+                BattleAuthoringValidator.ValidateScenarioGraph(scenario);
+
+            Assert.IsTrue(report.HasErrors);
+            AssertIssueContains(report, "initialSpawns[0].currentHealth");
+        }
+
+        [TestCase(-1f)]
+        [TestCase(float.NaN)]
+        [TestCase(float.PositiveInfinity)]
+        public void ValidateScenarioGraph_RejectsInvalidInitialSkillCooldown(
+            float seconds)
+        {
+            BattleScenarioAsset scenario = CreateAsset<BattleScenarioAsset>(
+                "InvalidInitialSkillCooldownScenario");
+            SetScenario(
+                scenario,
+                ticksPerSecond: 30,
+                maxTicks: 60,
+                new SpawnSpec(1, null, Vector2.zero));
+            Apply(scenario, serialized =>
+            {
+                serialized.FindProperty("_initialSpawns")
+                    .GetArrayElementAtIndex(0)
+                    .FindPropertyRelative("_initialSkillCooldownSeconds")
+                    .floatValue = seconds;
+            });
+
+            BattleAuthoringValidationReport report =
+                BattleAuthoringValidator.ValidateScenarioGraph(scenario);
+
+            Assert.IsTrue(report.HasErrors);
+            AssertIssueContains(
+                report,
+                "initialSpawns[0].initialSkillCooldownSeconds");
+        }
+
+        [Test]
         public void ValidateAssets_ReportsStatusWithInvalidMaxStacks()
         {
             StatusConfigAsset invalid = CreateAsset<StatusConfigAsset>("InvalidStackStatus");
@@ -292,6 +346,35 @@ namespace Combat.Tests.Unity.Authoring
 
             Assert.IsTrue(report.HasErrors);
             AssertIssueContains(report, "MaxStacks");
+        }
+
+        [Test]
+        public void ValidateAssets_ReportsBarrierWithoutAddBarrierPolicy()
+        {
+            StatusConfigAsset invalid = CreateAsset<StatusConfigAsset>("InvalidBarrier");
+            SetStatus(
+                invalid,
+                "invalid-barrier",
+                StatusPolarity.Buff,
+                durationTicks: 5,
+                tickIntervalTicks: 5,
+                periodicDamage: 0);
+            Apply(invalid, serialized =>
+            {
+                serialized.FindProperty("_barrierCapacity").intValue = 5;
+                serialized.FindProperty("_barrierMaximumPercent").floatValue = 50f;
+            });
+
+            BattleAuthoringValidationReport report = BattleAuthoringValidator.ValidateAssets(
+                Array.Empty<BattleScenarioAsset>(),
+                Array.Empty<CombatantConfigAsset>(),
+                Array.Empty<AbilityConfigAsset>(),
+                new[] { invalid },
+                Array.Empty<ProjectileEmitterConfigAsset>(),
+                Array.Empty<AreaEffectConfigAsset>());
+
+            Assert.IsTrue(report.HasErrors);
+            AssertIssueContains(report, "AddBarrierAndRefreshDuration");
         }
 
         [Test]
@@ -1478,6 +1561,43 @@ namespace Combat.Tests.Unity.Authoring
         }
 
         [Test]
+        public void ValidateAssets_RejectsLockedTargetWithWorldPattern()
+        {
+            ProjectileEmitterConfigAsset emitter =
+                CreateAsset<ProjectileEmitterConfigAsset>(
+                    "InvalidLockedTargetEmitter");
+            SetProjectileEmitterAsset(
+                emitter,
+                new EmitterSpec(
+                    ProjectileEmitterAnchorMode.FixedPosition,
+                    Vector2.zero,
+                    durationTicks: 3,
+                    fireIntervalTicks: 1,
+                    ProjectilePatternType.Single,
+                    Vector2.right,
+                    projectileCount: 1,
+                    ProjectileBehavior.Linear,
+                    radius: 0.2f,
+                    speed: 3f,
+                    lifetimeTicks: 9,
+                    new[] { DamageImpact(2) }));
+            Apply(emitter.Projectile, serialized =>
+                serialized.FindProperty("_category").enumValueIndex =
+                    (int)ProjectileCategory.LockedTarget);
+
+            BattleAuthoringValidationReport report =
+                BattleAuthoringValidator.ValidateAssets(
+                    Array.Empty<BattleScenarioAsset>(),
+                    Array.Empty<CombatantConfigAsset>(),
+                    Array.Empty<AbilityConfigAsset>(),
+                    Array.Empty<StatusConfigAsset>(),
+                    new[] { emitter },
+                    Array.Empty<AreaEffectConfigAsset>());
+
+            AssertIssuePropertyPath(report, "projectileEmitter.pattern");
+        }
+
+        [Test]
         public void ValidateAssets_StatusRecursionSkipsNullTriggerCollectionsWithoutThrowing()
         {
             StatusConfigAsset broken = CreateAsset<StatusConfigAsset>("NullTriggerStatus");
@@ -1566,6 +1686,7 @@ namespace Combat.Tests.Unity.Authoring
                     spawnProperty.FindPropertyRelative("_teamId").intValue = spawns[i].TeamId;
                     spawnProperty.FindPropertyRelative("_combatant").objectReferenceValue = spawns[i].Combatant;
                     spawnProperty.FindPropertyRelative("_position").vector2Value = spawns[i].Position;
+                    spawnProperty.FindPropertyRelative("_currentHealth").intValue = 1;
                 }
             });
         }

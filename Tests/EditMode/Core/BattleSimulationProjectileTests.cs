@@ -38,8 +38,8 @@ namespace Combat.Tests.Core
                 maxTicks: 10,
                 initialSpawns: new[]
                 {
-                    new InitialCombatantSpawn(new TeamId(1), caster, new BattleVector2(0f, 0f)),
-                    new InitialCombatantSpawn(new TeamId(2), target, new BattleVector2(2f, 0f))
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(1), caster, new BattleVector2(0f, 0f)),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(2), target, new BattleVector2(2f, 0f))
                 }));
 
             simulation.Step(BattleInputFrame.Empty);
@@ -104,8 +104,8 @@ namespace Combat.Tests.Core
                 maxTicks: 10,
                 initialSpawns: new[]
                 {
-                    new InitialCombatantSpawn(new TeamId(1), caster, new BattleVector2(0f, 0f)),
-                    new InitialCombatantSpawn(new TeamId(2), target, new BattleVector2(50f, 0f))
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(1), caster, new BattleVector2(0f, 0f)),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(2), target, new BattleVector2(50f, 0f))
                 }));
 
             simulation.Step(BattleInputFrame.Empty);
@@ -159,9 +159,9 @@ namespace Combat.Tests.Core
                 maxTicks: 10,
                 initialSpawns: new[]
                 {
-                    new InitialCombatantSpawn(new TeamId(1), archer, new BattleVector2(0f, 0f)),
-                    new InitialCombatantSpawn(new TeamId(1), finisher, new BattleVector2(0f, 1f)),
-                    new InitialCombatantSpawn(new TeamId(2), target, new BattleVector2(10f, 0f))
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(1), archer, new BattleVector2(0f, 0f)),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(1), finisher, new BattleVector2(0f, 1f)),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(2), target, new BattleVector2(10f, 0f))
                 }));
 
             simulation.Step(BattleInputFrame.Empty);
@@ -175,7 +175,8 @@ namespace Combat.Tests.Core
             int battleEndedIndex = IndexOf(simulation, BattleEventType.BattleEnded);
             int projectileDestroyedIndex = IndexOf(simulation, BattleEventType.ProjectileDestroyed);
             Assert.GreaterOrEqual(battleEndedIndex, 0);
-            Assert.Greater(projectileDestroyedIndex, battleEndedIndex);
+            Assert.Less(projectileDestroyedIndex, battleEndedIndex);
+            Assert.AreEqual(simulation.Events.Count - 1, battleEndedIndex);
             Assert.AreEqual(1, CountEvents(simulation, BattleEventType.ProjectileDestroyed));
         }
 
@@ -228,8 +229,8 @@ namespace Combat.Tests.Core
                 maxTicks: 10,
                 initialSpawns: new[]
                 {
-                    new InitialCombatantSpawn(new TeamId(1), caster, new BattleVector2(0f, 0f)),
-                    new InitialCombatantSpawn(new TeamId(2), target, new BattleVector2(2f, 0f))
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(1), caster, new BattleVector2(0f, 0f)),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(2), target, new BattleVector2(2f, 0f))
                 }));
 
             simulation.Step(BattleInputFrame.Empty);

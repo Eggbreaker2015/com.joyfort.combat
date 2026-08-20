@@ -217,4 +217,66 @@ namespace Combat.Tests.Core
             });
         }
     }
+
+    internal static class TestOrders
+    {
+        public static BattleInputCommand Automatic(UnitId unitId)
+        {
+            return BattleInputCommand.SetUnitOrder(
+                unitId,
+                BattleUnitOrder.Automatic(),
+                BattleActionInterruptionMode.Preserve);
+        }
+
+        public static BattleInputCommand Hold(UnitId unitId)
+        {
+            return BattleInputCommand.SetUnitOrder(
+                unitId,
+                BattleUnitOrder.Hold(),
+                BattleActionInterruptionMode.Interrupt);
+        }
+
+        public static BattleInputCommand MoveToPosition(
+            UnitId unitId,
+            BattleVector2 destination)
+        {
+            return BattleInputCommand.SetUnitOrder(
+                unitId,
+                BattleUnitOrder.MoveToPosition(
+                    destination,
+                    BattleScalar.FromFloat(0.001f)),
+                BattleActionInterruptionMode.Interrupt);
+        }
+
+        public static BattleInputCommand FocusTarget(
+            UnitId unitId,
+            UnitId targetUnitId)
+        {
+            return BattleInputCommand.SetUnitOrder(
+                unitId,
+                BattleUnitOrder.FocusTarget(targetUnitId),
+                BattleActionInterruptionMode.Preserve);
+        }
+
+        public static BattleInputCommand UseAbilityRequest(
+            UnitId unitId,
+            int abilityIndex,
+            UnitId targetUnitId)
+        {
+            return BattleInputCommand.UseAbilityRequest(
+                unitId,
+                abilityIndex,
+                targetUnitId);
+        }
+
+        public static UnitOrderComponent Active(
+            BattleUnitOrder order,
+            int revision = 1)
+        {
+            return new UnitOrderComponent(
+                order,
+                revision,
+                UnitOrderLifecycleState.Active);
+        }
+    }
 }

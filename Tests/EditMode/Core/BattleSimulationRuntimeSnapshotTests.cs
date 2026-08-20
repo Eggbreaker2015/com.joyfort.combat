@@ -32,7 +32,69 @@ namespace Combat.Tests.Core
             Assert.AreEqual(10, snapshot.Abilities[0].Damage);
             Assert.AreEqual(2, snapshot.Abilities[0].CooldownTicks);
             Assert.AreEqual(0, snapshot.Abilities[0].CooldownRemainingTicks);
+            Assert.AreEqual(0, snapshot.Abilities[0].MaxUsesPerBattle);
+            Assert.AreEqual(0, snapshot.Abilities[0].UsesRemaining);
             Assert.AreEqual(0, snapshot.Statuses.Count);
+            Assert.AreEqual(1, snapshot.UnitOrder.Revision);
+            Assert.AreEqual(
+                BattleUnitOrder.Automatic(),
+                snapshot.UnitOrder.Order);
+            Assert.AreEqual(
+                UnitOrderLifecycleState.Active,
+                snapshot.UnitOrder.LifecycleState);
+        }
+
+        [Test]
+        public void TryGetUnitRuntimeSnapshot_IncludesFiniteAbilityUses()
+        {
+            var limitedSkill = new AbilityDefinition(
+                "limited-skill",
+                BattleScalar.FromFloat(2f),
+                cooldownTicks: 4,
+                windupTicks: 0,
+                recoveryTicks: 0,
+                AbilityTargetSelection.CurrentEnemyTarget,
+                TestCombatants.EffectFrames(
+                    0,
+                    new[] { BattleEffectDefinition.Damage(1) }),
+                maxUsesPerBattle: 3);
+            CombatantDefinition attacker = TestCombatants.Create(
+                "limited-attacker",
+                maxHealth: 10,
+                moveSpeed: 0f,
+                attackRange: 2f,
+                attackDamage: 0,
+                attackCooldownTicks: 2,
+                abilities: new[] { limitedSkill });
+            CombatantDefinition defender = TestCombatants.Create(
+                "durable-defender",
+                maxHealth: 100,
+                moveSpeed: 0f,
+                attackRange: 0f,
+                attackDamage: 0,
+                attackCooldownTicks: 2);
+            var simulation = new BattleSimulation(new BattleConfig(
+                ticksPerSecond: 10,
+                maxTicks: 100,
+                initialSpawns: new[]
+                {
+                    InitialCombatantSpawn.AtFullHealth(
+                        new TeamId(1), attacker, BattleVector2.Zero),
+                    InitialCombatantSpawn.AtFullHealth(
+                        new TeamId(2), defender, BattleVector2.Right)
+                }));
+
+            Assert.That(simulation.TryGetUnitRuntimeSnapshot(
+                new UnitId(1), out UnitRuntimeSnapshot initial), Is.True);
+            Assert.That(initial.Abilities[1].MaxUsesPerBattle, Is.EqualTo(3));
+            Assert.That(initial.Abilities[1].UsesRemaining, Is.EqualTo(3));
+
+            simulation.Step(BattleInputFrame.Empty);
+
+            Assert.That(simulation.TryGetUnitRuntimeSnapshot(
+                new UnitId(1), out UnitRuntimeSnapshot afterRelease), Is.True);
+            Assert.That(afterRelease.Abilities[1].MaxUsesPerBattle, Is.EqualTo(3));
+            Assert.That(afterRelease.Abilities[1].UsesRemaining, Is.EqualTo(2));
         }
 
         [Test]
@@ -64,8 +126,8 @@ namespace Combat.Tests.Core
                 maxTicks: 100,
                 initialSpawns: new[]
                 {
-                    new InitialCombatantSpawn(new TeamId(1), combatant, new BattleVector2(0f, 0f)),
-                    new InitialCombatantSpawn(new TeamId(2), combatant, new BattleVector2(0f, 5f))
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(1), combatant, new BattleVector2(0f, 0f)),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(2), combatant, new BattleVector2(0f, 5f))
                 }));
 
             simulation.Step(BattleInputFrame.Empty);
@@ -191,8 +253,8 @@ namespace Combat.Tests.Core
                 maxTicks: 100,
                 initialSpawns: new[]
                 {
-                    new InitialCombatantSpawn(new TeamId(1), attacker, new BattleVector2(0f, 0f)),
-                    new InitialCombatantSpawn(new TeamId(2), defender, new BattleVector2(1f, 0f))
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(1), attacker, new BattleVector2(0f, 0f)),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(2), defender, new BattleVector2(1f, 0f))
                 });
         }
     }

@@ -7,6 +7,32 @@ namespace Combat.Tests.Core
     public sealed class BattleAiDecisionSystemTests
     {
         [Test]
+        public void Targeting_AcquiresNearestVisibleEnemyInsteadOfBlockedEnemy()
+        {
+            var map = new BattleSpatialMapDefinition(new[]
+            {
+                new BattleSpatialEntryDefinition(
+                    stableId: 1,
+                    shapeType: BattleSpatialShapeType.Aabb,
+                    center: new BattleVector2(1f, 0f),
+                    radius: BattleScalar.Zero,
+                    size: new BattleVector2(0.2f, 2f),
+                    categoryBits: BattleSpatialCategories.Blocking,
+                    maskBits: uint.MaxValue)
+            });
+            var world = new BattleWorld(map);
+            SpawnUnit(world, new UnitId(1), new TeamId(1), BattleVector2.Zero);
+            SpawnUnit(world, new UnitId(2), new TeamId(2), new BattleVector2(2f, 0f));
+            SpawnUnit(world, new UnitId(3), new TeamId(2), new BattleVector2(0f, 3f));
+            Assert.That(world.TryFindEntity(new UnitId(1), out EntityId source), Is.True);
+            Assert.That(world.TryFindEntity(new UnitId(3), out EntityId visible), Is.True);
+
+            TargetingSystem.Run(world);
+
+            Assert.That(world.TargetComponents.Get(source).Target, Is.EqualTo(visible));
+        }
+
+        [Test]
         public void Step_AiMeleeChasesAndAttacksThroughExistingPipeline()
         {
             var attacker = TestCombatants.Create(
@@ -29,8 +55,8 @@ namespace Combat.Tests.Core
                 maxTicks: 100,
                 initialSpawns: new[]
                 {
-                    new InitialCombatantSpawn(new TeamId(1), attacker, new BattleVector2(0f, 0f)),
-                    new InitialCombatantSpawn(new TeamId(2), defender, new BattleVector2(3f, 0f))
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(1), attacker, new BattleVector2(0f, 0f)),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(2), defender, new BattleVector2(3f, 0f))
                 }));
 
             simulation.Step(BattleInputFrame.Empty);
@@ -117,8 +143,11 @@ namespace Combat.Tests.Core
             Assert.AreEqual(BrainState.Attack, world.BrainComponents.Get(aiEntity).State);
         }
 
-        [Test]
-        public void Run_ChasesWhenOnlyCoolingSkillAbilityCanReachTarget()
+        [TestCase(1, "Attack")]
+        [TestCase(2, "Chase")]
+        public void Run_ProjectsSingleCooldownTickBeforeResolvingState(
+            int cooldownRemainingTicks,
+            string expectedState)
         {
             var world = new BattleWorld();
             var events = new EventBuffer<BattleEvent>();
@@ -136,12 +165,19 @@ namespace Combat.Tests.Core
                 SpawnData(new TeamId(2), new BattleVector2(3f, 0f), hasBrain: false)));
             world.FlushSpawnCombatantCommands(events, sequence, new BattleTick(0));
             world.TryFindEntity(new UnitId(1), out EntityId aiEntity);
-            world.AbilityComponents.Set(aiEntity, world.AbilityComponents.Get(aiEntity).WithAbilityCooldownRemainingTicks(1, 1));
+            world.AbilityComponents.Set(
+                aiEntity,
+                world.AbilityComponents.Get(aiEntity)
+                    .WithAbilityCooldownRemainingTicks(
+                        1,
+                        cooldownRemainingTicks));
 
             TargetingSystem.Run(world);
             AiDecisionSystem.Run(world, tick);
 
-            Assert.AreEqual(BrainState.Chase, world.BrainComponents.Get(aiEntity).State);
+            Assert.AreEqual(
+                expectedState,
+                world.BrainComponents.Get(aiEntity).State.ToString());
         }
 
         [Test]
@@ -393,6 +429,35 @@ namespace Combat.Tests.Core
             TargetingSystem.Run(world, null, null, new BattleTick(2));
 
             Assert.AreEqual(current, world.TargetComponents.Get(defender).Target);
+        }
+
+        [Test]
+        public void Targeting_ForceSourceStatusOverridesNearestEnemy()
+        {
+            var world = new BattleWorld();
+            SpawnUnit(world, new UnitId(1), new TeamId(1), new BattleVector2(5f, 0f));
+            SpawnUnit(world, new UnitId(2), new TeamId(1), new BattleVector2(1f, 0f));
+            SpawnUnit(world, new UnitId(3), new TeamId(2), BattleVector2.Zero);
+            world.TryFindEntity(new UnitId(1), out EntityId taunter);
+            world.TryFindEntity(new UnitId(3), out EntityId defender);
+            var taunt = new StatusApplicationData(
+                "guardian-taunt",
+                StatusPolarity.Debuff,
+                durationTicks: 5,
+                tickIntervalTicks: 5,
+                periodicDamage: 0,
+                modifiers: new BattleModifierData[0],
+                triggers: new BattleTriggerData[0],
+                maxStacks: 1,
+                stackPolicy: StatusStackPolicy.RefreshDurationAndAddStack,
+                targetingOverride: StatusTargetingOverride.ForceSource,
+                targetingPriority: 10);
+            world.CommandBuffer.QueueEffect(BattleEffectCommand.ApplyStatus(taunter, defender, taunt));
+            world.FlushEffectCommands(new EventBuffer<BattleEvent>(), new EventSequence(), new BattleTick(1));
+
+            TargetingSystem.Run(world, null, null, new BattleTick(2));
+
+            Assert.AreEqual(taunter, world.TargetComponents.Get(defender).Target);
         }
 
         private static CombatantSpawnData SpawnData(TeamId teamId, BattleVector2 position, bool hasBrain, AbilitySpawnData[] abilities = null)

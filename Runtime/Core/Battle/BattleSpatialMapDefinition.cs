@@ -5,6 +5,18 @@ using Combat.Core.Spatial;
 
 namespace Combat.Core.Battle
 {
+    public static class BattleSpatialCategories
+    {
+        public const uint Blocking = 1u << 0;
+    }
+
+    public static class BattleSpatialQueryCategories
+    {
+        public const uint UnitMovement = 1u << 8;
+        public const uint LineOfSight = 1u << 9;
+        public const uint WorldProjectile = 1u << 10;
+    }
+
     public enum BattleSpatialShapeType
     {
         Circle,

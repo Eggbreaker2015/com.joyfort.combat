@@ -33,6 +33,10 @@ namespace Combat.Runtime.Display
         {
         }
 
+        public void PlayBarrier(BarrierViewSnapshot snapshot)
+        {
+        }
+
         public void PlayHeal(HealingViewSnapshot snapshot)
         {
         }

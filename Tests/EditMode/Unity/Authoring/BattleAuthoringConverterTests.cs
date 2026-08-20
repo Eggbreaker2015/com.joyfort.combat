@@ -111,8 +111,13 @@ namespace Combat.Tests.Unity.Authoring
                 scenario,
                 ticksPerSecond: AuthoringTestTicksPerSecond,
                 maxTicks: 300,
-                new SpawnSpec(1, mage, new Vector2(2.5f, -1f)),
-                new SpawnSpec(2, mage, new Vector2(-3f, 4f)));
+                new SpawnSpec(
+                    1,
+                    mage,
+                    new Vector2(2.5f, -1f),
+                    currentHealth: 17,
+                    initialSkillCooldownSeconds: 0.1f),
+                new SpawnSpec(2, mage, new Vector2(-3f, 4f), currentHealth: 25));
             SetLocalAvoidance(scenario, enabled: true);
             SetProjectileCulling(scenario, enabled: true, center: new Vector2(0f, 0f), size: new Vector2(18f, 10f), padding: 2.5f);
 
@@ -128,8 +133,11 @@ namespace Combat.Tests.Unity.Authoring
             Assert.AreEqual(2, config.InitialSpawns.Count);
             Assert.AreEqual(new TeamId(1), config.InitialSpawns[0].TeamId);
             Assert.AreEqual(new BattleVector2(2.5f, -1f), config.InitialSpawns[0].Position);
+            Assert.AreEqual(17, config.InitialSpawns[0].CurrentHealth);
+            Assert.AreEqual(3, config.InitialSpawns[0].InitialSkillCooldownTicks);
             Assert.AreEqual(new TeamId(2), config.InitialSpawns[1].TeamId);
             Assert.AreEqual(new BattleVector2(-3f, 4f), config.InitialSpawns[1].Position);
+            Assert.AreEqual(25, config.InitialSpawns[1].CurrentHealth);
             Assert.AreSame(config.InitialSpawns[0].Definition, config.InitialSpawns[1].Definition);
 
             CombatantDefinition definition = config.InitialSpawns[0].Definition;
@@ -198,6 +206,42 @@ namespace Combat.Tests.Unity.Authoring
             CombatantDefinition definition = BattleAuthoringConverter.BuildCombatantDefinition(combatant);
 
             Assert.AreEqual("DefaultMelee", definition.Id);
+        }
+
+        [Test]
+        public void BuildCombatantDefinition_ConvertsIncrementalControlResistance()
+        {
+            AbilityConfigAsset slash = CreateAsset<AbilityConfigAsset>();
+            SetAbility(
+                slash,
+                "slash",
+                range: 1.25f,
+                damage: 2,
+                cooldownTicks: 3,
+                appliedStatuses: Array.Empty<StatusConfigAsset>(),
+                projectileEmitters: Array.Empty<EmitterSpec>());
+            CombatantConfigAsset combatant = CreateAsset<CombatantConfigAsset>();
+            SetCombatant(
+                combatant,
+                "elite",
+                radius: 0.5f,
+                stats: RequiredStats(maxHealth: 25, moveSpeed: 2f),
+                slash);
+            Apply(combatant, serialized =>
+            {
+                serialized.FindProperty("_controlResistanceEnabled").boolValue = true;
+                serialized.FindProperty("_initialControlDurationPercent").floatValue = 70f;
+                serialized.FindProperty("_controlResistancePerApplicationPercent").floatValue = 20f;
+                serialized.FindProperty("_minimumControlDurationPercent").floatValue = 30f;
+                serialized.FindProperty("_controlResistanceWindowSeconds").floatValue = 5f;
+            });
+
+            CombatantDefinition definition = BattleAuthoringConverter.BuildCombatantDefinition(combatant);
+
+            Assert.AreEqual(7000, definition.ControlResistance.InitialDurationBasisPoints);
+            Assert.AreEqual(2000, definition.ControlResistance.ResistancePerApplicationBasisPoints);
+            Assert.AreEqual(3000, definition.ControlResistance.MinimumDurationBasisPoints);
+            Assert.AreEqual(150, definition.ControlResistance.ResistanceWindowTicks);
         }
 
         [Test]
@@ -280,8 +324,8 @@ namespace Combat.Tests.Unity.Authoring
                 scenario,
                 ticksPerSecond: 20,
                 maxTicks: 300,
-                new SpawnSpec(1, mage, Vector2.zero),
-                new SpawnSpec(2, mage, Vector2.right));
+                new SpawnSpec(1, mage, Vector2.zero, currentHealth: 25),
+                new SpawnSpec(2, mage, Vector2.right, currentHealth: 25));
 
             BattleConfig config = BattleAuthoringConverter.BuildBattleConfig(scenario);
 
@@ -353,8 +397,8 @@ namespace Combat.Tests.Unity.Authoring
                 scenario,
                 ticksPerSecond: 20,
                 maxDurationSeconds: 2.5f,
-                new SpawnSpec(1, mage, Vector2.zero),
-                new SpawnSpec(2, mage, Vector2.right));
+                new SpawnSpec(1, mage, Vector2.zero, currentHealth: 25),
+                new SpawnSpec(2, mage, Vector2.right, currentHealth: 25));
 
             BattleConfig config = BattleAuthoringConverter.BuildBattleConfig(scenario);
 
@@ -386,7 +430,7 @@ namespace Combat.Tests.Unity.Authoring
                 stats: RequiredStats(maxHealth: 10, moveSpeed: 1f),
                 slash);
             BattleScenarioAsset scenario = CreateAsset<BattleScenarioAsset>();
-            SetScenario(scenario, ticksPerSecond: 0, maxTicks: 60, new SpawnSpec(1, warrior, Vector2.zero));
+            SetScenario(scenario, ticksPerSecond: 0, maxTicks: 60, new SpawnSpec(1, warrior, Vector2.zero, currentHealth: 10));
 
             ArgumentException exception = Assert.Throws<ArgumentException>(() => BattleAuthoringConverter.BuildBattleConfig(scenario));
 
@@ -486,7 +530,7 @@ namespace Combat.Tests.Unity.Authoring
         public void BuildBattleConfig_RejectsNullCombatantReference()
         {
             BattleScenarioAsset scenario = CreateAsset<BattleScenarioAsset>();
-            SetScenario(scenario, ticksPerSecond: 30, maxTicks: 60, new SpawnSpec(1, null, Vector2.zero));
+            SetScenario(scenario, ticksPerSecond: 30, maxTicks: 60, new SpawnSpec(1, null, Vector2.zero, currentHealth: 1));
 
             ArgumentException exception = Assert.Throws<ArgumentException>(() => BattleAuthoringConverter.BuildBattleConfig(scenario));
 
@@ -607,6 +651,28 @@ namespace Combat.Tests.Unity.Authoring
             AbilityDefinition ability = BattleAuthoringConverter.BuildAbilityDefinition(mend);
 
             Assert.AreEqual(AbilityTargetSelection.LowestHealthAlly, ability.TargetSelection);
+        }
+
+        [Test]
+        public void BuildAbilityDefinition_CarriesExplicitLineOfSightIgnore()
+        {
+            AbilityConfigAsset lightning = CreateAsset<AbilityConfigAsset>();
+            SetAbilityEffects(
+                lightning,
+                "lightning",
+                range: 5f,
+                cooldownTicks: 3,
+                new[] { DamageImpact(1) });
+            Apply(lightning, serialized =>
+                serialized.FindProperty("_lineOfSightMode").enumValueIndex =
+                    (int)AbilityLineOfSightMode.Ignored);
+
+            AbilityDefinition ability =
+                BattleAuthoringConverter.BuildAbilityDefinition(lightning);
+
+            Assert.That(
+                ability.LineOfSightMode,
+                Is.EqualTo(AbilityLineOfSightMode.Ignored));
         }
 
         [Test]
@@ -1200,6 +1266,34 @@ namespace Combat.Tests.Unity.Authoring
         }
 
         [Test]
+        public void BuildStatusDefinition_ConvertsBarrierPotencyAndControlRules()
+        {
+            StatusConfigAsset status = CreateAsset<StatusConfigAsset>();
+            SetStatus(
+                status,
+                "root",
+                StatusPolarity.Debuff,
+                durationTicks: 5,
+                tickIntervalTicks: 5,
+                periodicDamage: 0);
+            Apply(status, serialized =>
+            {
+                serialized.FindProperty("_stackPolicy").enumValueIndex =
+                    (int)StatusStackPolicy.RefreshDuration;
+                serialized.FindProperty("_potency").floatValue = 0.25f;
+                serialized.FindProperty("_controlEffect").enumValueIndex =
+                    (int)StatusControlEffect.Root;
+                serialized.FindProperty("_controlProtectionSeconds").floatValue = 2f;
+            });
+
+            StatusDefinition definition = BattleAuthoringConverter.BuildStatusDefinition(status);
+
+            Assert.AreEqual(BattleScalar.FromFloat(0.25f), definition.Potency);
+            Assert.AreEqual(StatusControlEffect.Root, definition.ControlEffect);
+            Assert.AreEqual(60, definition.ControlProtectionTicks);
+        }
+
+        [Test]
         public void BuildStatusDefinition_ConvertsStatModifier()
         {
             StatusConfigAsset haste = CreateAsset<StatusConfigAsset>();
@@ -1719,6 +1813,66 @@ namespace Combat.Tests.Unity.Authoring
             Assert.AreEqual(3, data.ProjectilePayload.HitPolicy.MaxHitCount);
             Assert.AreEqual(15, data.ProjectilePayload.LifetimeTicks);
             Assert.AreEqual(6, data.ProjectilePayload.ImpactEffects[0].Amount);
+            Assert.AreEqual(
+                ProjectileCategory.WorldTrajectory,
+                data.ProjectilePayload.Category);
+        }
+
+        [Test]
+        public void BuildProjectileEmitterSpawnData_CarriesLockedTargetCategory()
+        {
+            ProjectileEmitterConfigAsset emitter =
+                CreateValidStandaloneProjectileEmitterAsset();
+            Apply(emitter.Projectile, serialized =>
+                serialized.FindProperty("_category").enumValueIndex =
+                    (int)ProjectileCategory.LockedTarget);
+            Apply(emitter, serialized =>
+                serialized.FindProperty("_pattern")
+                    .FindPropertyRelative("_directionMode")
+                    .enumValueIndex =
+                    (int)ProjectileDirectionMode.TargetDirection);
+
+            ProjectileEmitterSpawnData data =
+                BattleAuthoringConverter.BuildProjectileEmitterSpawnData(
+                    emitter);
+
+            Assert.AreEqual(
+                ProjectileCategory.LockedTarget,
+                data.ProjectilePayload.Category);
+        }
+
+        [Test]
+        public void BuildProjectileEmitterSpawnData_CarriesExplicitWallIgnore()
+        {
+            ProjectileEmitterConfigAsset emitter =
+                CreateValidStandaloneProjectileEmitterAsset();
+            Apply(emitter.Projectile, serialized =>
+                serialized.FindProperty("_wallInteraction").enumValueIndex =
+                    (int)ProjectileWallInteraction.Ignored);
+
+            ProjectileEmitterSpawnData data =
+                BattleAuthoringConverter.BuildProjectileEmitterSpawnData(
+                    emitter);
+
+            Assert.That(
+                data.ProjectilePayload.WallInteraction,
+                Is.EqualTo(ProjectileWallInteraction.Ignored));
+        }
+
+        [Test]
+        public void BuildProjectileEmitterSpawnData_RejectsLockedTargetWithWorldPattern()
+        {
+            ProjectileEmitterConfigAsset emitter =
+                CreateValidStandaloneProjectileEmitterAsset();
+            Apply(emitter.Projectile, serialized =>
+                serialized.FindProperty("_category").enumValueIndex =
+                    (int)ProjectileCategory.LockedTarget);
+
+            ArgumentException exception = Assert.Catch<ArgumentException>(() =>
+                BattleAuthoringConverter.BuildProjectileEmitterSpawnData(
+                    emitter));
+
+            Assert.That(exception.Message, Does.Contain("target-direction"));
         }
 
         [Test]
@@ -1818,7 +1972,7 @@ namespace Combat.Tests.Unity.Authoring
         private BattleScenarioAsset ScenarioWith(CombatantConfigAsset combatant)
         {
             BattleScenarioAsset scenario = CreateAsset<BattleScenarioAsset>();
-            SetScenario(scenario, ticksPerSecond: 30, maxTicks: 60, new SpawnSpec(1, combatant, Vector2.zero));
+            SetScenario(scenario, ticksPerSecond: 30, maxTicks: 60, new SpawnSpec(1, combatant, Vector2.zero, currentHealth: 1));
             return scenario;
         }
 
@@ -1851,6 +2005,9 @@ namespace Combat.Tests.Unity.Authoring
                     spawnProperty.FindPropertyRelative("_teamId").intValue = spawns[i].TeamId;
                     spawnProperty.FindPropertyRelative("_combatant").objectReferenceValue = spawns[i].Combatant;
                     spawnProperty.FindPropertyRelative("_position").vector2Value = spawns[i].Position;
+                    spawnProperty.FindPropertyRelative("_currentHealth").intValue = spawns[i].CurrentHealth;
+                    spawnProperty.FindPropertyRelative("_initialSkillCooldownSeconds").floatValue =
+                        spawns[i].InitialSkillCooldownSeconds;
                 }
             });
         }
@@ -1870,6 +2027,9 @@ namespace Combat.Tests.Unity.Authoring
                     spawnProperty.FindPropertyRelative("_teamId").intValue = spawns[i].TeamId;
                     spawnProperty.FindPropertyRelative("_combatant").objectReferenceValue = spawns[i].Combatant;
                     spawnProperty.FindPropertyRelative("_position").vector2Value = spawns[i].Position;
+                    spawnProperty.FindPropertyRelative("_currentHealth").intValue = spawns[i].CurrentHealth;
+                    spawnProperty.FindPropertyRelative("_initialSkillCooldownSeconds").floatValue =
+                        spawns[i].InitialSkillCooldownSeconds;
                 }
             });
         }
@@ -2418,12 +2578,21 @@ namespace Combat.Tests.Unity.Authoring
             public readonly int TeamId;
             public readonly CombatantConfigAsset Combatant;
             public readonly Vector2 Position;
+            public readonly int CurrentHealth;
+            public readonly float InitialSkillCooldownSeconds;
 
-            public SpawnSpec(int teamId, CombatantConfigAsset combatant, Vector2 position)
+            public SpawnSpec(
+                int teamId,
+                CombatantConfigAsset combatant,
+                Vector2 position,
+                int currentHealth,
+                float initialSkillCooldownSeconds = 0f)
             {
                 TeamId = teamId;
                 Combatant = combatant;
                 Position = position;
+                CurrentHealth = currentHealth;
+                InitialSkillCooldownSeconds = initialSkillCooldownSeconds;
             }
         }
 

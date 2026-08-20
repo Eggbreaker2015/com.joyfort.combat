@@ -172,8 +172,8 @@ namespace Combat.Tests.Core
             var defender = TestCombatants.Create("defender", maxHealth: 20, moveSpeed: 0f, attackRange: 2f, attackDamage: 0, attackCooldownTicks: 2);
             var simulation = new BattleSimulation(new BattleConfig(1, 10, new[]
             {
-                new InitialCombatantSpawn(new TeamId(1), attacker, new BattleVector2(0f, 0f)),
-                new InitialCombatantSpawn(new TeamId(2), defender, new BattleVector2(1f, 0f))
+                InitialCombatantSpawn.AtFullHealth(new TeamId(1), attacker, new BattleVector2(0f, 0f)),
+                InitialCombatantSpawn.AtFullHealth(new TeamId(2), defender, new BattleVector2(1f, 0f))
             }));
 
             simulation.Step(BattleInputFrame.Empty);

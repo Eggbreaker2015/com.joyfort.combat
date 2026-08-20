@@ -8,24 +8,74 @@ using System.Text.RegularExpressions;
 using Combat.Runtime.Display;
 using Combat.Runtime.Runner;
 using NUnit.Framework;
+using UnityPackageInfo = UnityEditor.PackageManager.PackageInfo;
 
 namespace Combat.Tests.Architecture
 {
     public sealed class AssemblyReferenceGuardTests
     {
+        private const string VirtualPackageRoot = "Packages/com.joyfort.combat";
+        private static readonly string ResolvedPackageRoot = ResolvePackageRoot();
+
         [Test]
         public void Foundation_HasNoReferencesAndNoEngineReferences()
         {
-            string json = File.ReadAllText("Packages/com.joyfort.combat/Runtime/Foundation/Combat.Foundation.asmdef");
+            string json = ReadText("Packages/com.joyfort.combat/Runtime/Foundation/Combat.Foundation.asmdef");
 
             Assert.That(json, Does.Contain("\"references\": []"));
             Assert.That(json, Does.Contain("\"noEngineReferences\": true"));
         }
 
         [Test]
+        public void PackageReleaseMetadata_UsesSingleVersion()
+        {
+            string packageJson = ReadText("Packages/com.joyfort.combat/package.json");
+            Match match = Regex.Match(
+                packageJson,
+                "\"version\"\\s*:\\s*\"(?<version>\\d+\\.\\d+\\.\\d+)\"");
+            Assert.That(match.Success, Is.True, "package.json must declare a SemVer package version.");
+
+            string version = match.Groups["version"].Value;
+            string readme = ReadText("Packages/com.joyfort.combat/README.md");
+            string changelog = ReadText("Packages/com.joyfort.combat/CHANGELOG.md");
+            string gettingStarted = ReadText(
+                "Packages/com.joyfort.combat/Documentation~/getting-started.md");
+
+            Assert.That(
+                readme,
+                Does.Contain($"com.joyfort.combat.git#v{version}"),
+                "README install URL must use the package version tag.");
+            Assert.That(
+                changelog,
+                Does.Contain($"## [{version}]"),
+                "CHANGELOG must contain the package version release section.");
+            Assert.That(
+                packageJson,
+                Does.Contain("\"license\": \"MIT\""),
+                "Public releases must declare the selected SPDX license.");
+            Assert.That(
+                FileExists("Packages/com.joyfort.combat/LICENSE.md"),
+                Is.True,
+                "Public releases must ship their license text with the package.");
+            string license = ReadText("Packages/com.joyfort.combat/LICENSE.md");
+            Assert.That(license, Does.StartWith("MIT License"));
+            Assert.That(license, Does.Contain("Copyright (c) 2026 Joyfort"));
+            Assert.That(
+                gettingStarted,
+                Does.Contain("instance.Simulation.Step(inputFrame)")
+                    .And.Contain("instance.TickOnce(inputFrame)"),
+                "The breaking BattleInstance migration must cover step/event ownership.");
+            Assert.That(
+                gettingStarted,
+                Does.Contain("new InitialCombatantSpawn(teamId, definition, position)")
+                    .And.Contain("InitialCombatantSpawn.AtFullHealth"),
+                "The public v0.1.5 spawn constructor migration must remain documented.");
+        }
+
+        [Test]
         public void Core_ReferencesOnlyFoundationAndHasNoEngineReferences()
         {
-            string json = File.ReadAllText("Packages/com.joyfort.combat/Runtime/Core/Combat.Core.asmdef");
+            string json = ReadText("Packages/com.joyfort.combat/Runtime/Core/Combat.Core.asmdef");
 
             Assert.That(json, Does.Contain("\"Combat.Foundation\""));
             Assert.That(json, Does.Not.Contain("\"Combat.Runtime\""));
@@ -36,7 +86,7 @@ namespace Combat.Tests.Architecture
         [Test]
         public void PackageAssemblies_DoNotReferenceProjectOwnedAssemblies()
         {
-            string[] files = Directory.GetFiles(
+            string[] files = GetFiles(
                 "Packages/com.joyfort.combat",
                 "*.asmdef",
                 SearchOption.AllDirectories);
@@ -51,7 +101,7 @@ namespace Combat.Tests.Architecture
             var offenders = new List<string>();
             foreach (string file in files)
             {
-                string text = File.ReadAllText(file);
+                string text = ReadText(file);
                 foreach (string term in forbidden)
                 {
                     if (text.Contains(term))
@@ -83,9 +133,9 @@ namespace Combat.Tests.Architecture
             var offenders = new List<string>();
             foreach (string root in roots)
             {
-                foreach (string file in Directory.GetFiles(root, "*.cs", SearchOption.AllDirectories))
+                foreach (string file in GetFiles(root, "*.cs", SearchOption.AllDirectories))
                 {
-                    string text = File.ReadAllText(file);
+                    string text = ReadText(file);
                     foreach (string term in forbidden)
                     {
                         if (text.Contains(term))
@@ -102,7 +152,7 @@ namespace Combat.Tests.Architecture
         [Test]
         public void CoreCode_DoesNotReferenceUnityRuntimeOrUnityFixedMathPackage()
         {
-            string[] files = Directory.GetFiles("Packages/com.joyfort.combat/Runtime/Core", "*.cs", SearchOption.AllDirectories);
+            string[] files = GetFiles("Packages/com.joyfort.combat/Runtime/Core", "*.cs", SearchOption.AllDirectories);
             string[] forbidden =
             {
                 "using UnityEngine",
@@ -115,7 +165,7 @@ namespace Combat.Tests.Architecture
             for (var i = 0; i < files.Length; i++)
             {
                 string file = files[i].Replace('\\', '/');
-                string text = File.ReadAllText(file);
+                string text = ReadText(file);
                 foreach (string term in forbidden)
                 {
                     if (text.Contains(term))
@@ -131,7 +181,7 @@ namespace Combat.Tests.Architecture
         [Test]
         public void LocalAvoidanceCore_HasNoBattleStateUnityOrNonDeterministicMathDependencies()
         {
-            string[] files = Directory.GetFiles(
+            string[] files = GetFiles(
                 "Packages/com.joyfort.combat/Runtime/Core/LocalAvoidance",
                 "*.cs",
                 SearchOption.AllDirectories);
@@ -153,7 +203,7 @@ namespace Combat.Tests.Architecture
             {
                 string file = files[i].Replace('\\', '/');
                 string code = StripCommentsAndLiterals(
-                    File.ReadAllText(file),
+                    ReadText(file),
                     out bool containsInterpolatedString);
                 if (containsInterpolatedString)
                 {
@@ -175,7 +225,7 @@ namespace Combat.Tests.Architecture
         [Test]
         public void SpatialCore_HasNoBattleStateUnityOrNonDeterministicMathDependencies()
         {
-            string[] files = Directory.GetFiles(
+            string[] files = GetFiles(
                 "Packages/com.joyfort.combat/Runtime/Core/Spatial",
                 "*.cs",
                 SearchOption.AllDirectories);
@@ -197,7 +247,7 @@ namespace Combat.Tests.Architecture
             {
                 string file = files[i].Replace('\\', '/');
                 string code = StripCommentsAndLiterals(
-                    File.ReadAllText(file),
+                    ReadText(file),
                     out bool containsInterpolatedString);
                 if (containsInterpolatedString)
                 {
@@ -335,7 +385,7 @@ namespace Combat.Tests.Architecture
             var offenders = new List<string>();
             foreach (string file in files)
             {
-                string text = File.ReadAllText(file);
+                string text = ReadText(file);
                 foreach (string term in forbidden)
                 {
                     if (text.Contains(term))
@@ -376,7 +426,7 @@ namespace Combat.Tests.Architecture
             var offenders = new List<string>();
             foreach (string file in files)
             {
-                string text = File.ReadAllText(file);
+                string text = ReadText(file);
                 foreach (string term in forbidden)
                 {
                     if (text.Contains(term))
@@ -416,7 +466,7 @@ namespace Combat.Tests.Architecture
             var offenders = new List<string>();
             foreach (string file in files)
             {
-                string text = File.ReadAllText(file);
+                string text = ReadText(file);
                 foreach (string term in forbidden)
                 {
                     if (text.Contains(term))
@@ -432,7 +482,7 @@ namespace Combat.Tests.Architecture
         [Test]
         public void CoreCode_DoesNotContainLegacyDamageCommandModel()
         {
-            string[] files = Directory.GetFiles("Packages/com.joyfort.combat/Runtime/Core", "*.cs", SearchOption.AllDirectories);
+            string[] files = GetFiles("Packages/com.joyfort.combat/Runtime/Core", "*.cs", SearchOption.AllDirectories);
             string[] forbidden =
             {
                 string.Concat("Apply", "DamageCommand"),
@@ -446,7 +496,7 @@ namespace Combat.Tests.Architecture
             for (var i = 0; i < files.Length; i++)
             {
                 string file = files[i].Replace('\\', '/');
-                string text = File.ReadAllText(file);
+                string text = ReadText(file);
                 foreach (string term in forbidden)
                 {
                     if (text.Contains(term))
@@ -462,7 +512,7 @@ namespace Combat.Tests.Architecture
         [Test]
         public void CoreCode_DoesNotContainLegacyMarkDeadCommandPath()
         {
-            string[] files = Directory.GetFiles("Packages/com.joyfort.combat/Runtime/Core", "*.cs", SearchOption.AllDirectories);
+            string[] files = GetFiles("Packages/com.joyfort.combat/Runtime/Core", "*.cs", SearchOption.AllDirectories);
             string[] forbidden =
             {
                 string.Concat("Mark", "Dead", "Command"),
@@ -475,7 +525,7 @@ namespace Combat.Tests.Architecture
             for (var i = 0; i < files.Length; i++)
             {
                 string file = files[i].Replace('\\', '/');
-                string text = File.ReadAllText(file);
+                string text = ReadText(file);
                 foreach (string term in forbidden)
                 {
                     if (text.Contains(term))
@@ -491,7 +541,7 @@ namespace Combat.Tests.Architecture
         [Test]
         public void AbilitySystem_DoesNotQueueEffectsDirectly()
         {
-            string text = File.ReadAllText("Packages/com.joyfort.combat/Runtime/Core/Battle/Systems/AbilitySystem.cs");
+            string text = ReadText("Packages/com.joyfort.combat/Runtime/Core/Battle/Systems/AbilitySystem.cs");
             string[] forbidden =
             {
                 "QueueEffect",
@@ -513,7 +563,7 @@ namespace Combat.Tests.Architecture
         [Test]
         public void EntityCommandBuffer_DoesNotStoreInputOrIntentCommands()
         {
-            string text = File.ReadAllText("Packages/com.joyfort.combat/Runtime/Core/Battle/Ecs/EntityCommandBuffer.cs");
+            string text = ReadText("Packages/com.joyfort.combat/Runtime/Core/Battle/Ecs/EntityCommandBuffer.cs");
             string[] forbidden =
             {
                 "BattleInputCommand",
@@ -559,7 +609,7 @@ namespace Combat.Tests.Architecture
 
             foreach (string file in files)
             {
-                string text = File.ReadAllText(file);
+                string text = ReadText(file);
                 foreach (string term in forbidden)
                 {
                     if (text.Contains(term))
@@ -592,7 +642,7 @@ namespace Combat.Tests.Architecture
 
             foreach (string file in files)
             {
-                string text = File.ReadAllText(file);
+                string text = ReadText(file);
                 foreach (string term in forbidden)
                 {
                     if (text.Contains(term))
@@ -608,7 +658,7 @@ namespace Combat.Tests.Architecture
         [Test]
         public void StatusSystem_DoesNotApplyDamageDirectly()
         {
-            string text = File.ReadAllText("Packages/com.joyfort.combat/Runtime/Core/Battle/Systems/StatusSystem.cs");
+            string text = ReadText("Packages/com.joyfort.combat/Runtime/Core/Battle/Systems/StatusSystem.cs");
             string[] forbidden =
             {
                 "HealthComponents.Add",
@@ -645,7 +695,7 @@ namespace Combat.Tests.Architecture
         [Test]
         public void StatusSystem_DoesNotResolveDamageModifiers()
         {
-            string text = File.ReadAllText("Packages/com.joyfort.combat/Runtime/Core/Battle/Systems/StatusSystem.cs");
+            string text = ReadText("Packages/com.joyfort.combat/Runtime/Core/Battle/Systems/StatusSystem.cs");
             string[] forbidden =
             {
                 "BattleModifierResolver",
@@ -667,7 +717,7 @@ namespace Combat.Tests.Architecture
         [Test]
         public void StatusSystem_DoesNotResolveReactionTriggers()
         {
-            string text = File.ReadAllText("Packages/com.joyfort.combat/Runtime/Core/Battle/Systems/StatusSystem.cs");
+            string text = ReadText("Packages/com.joyfort.combat/Runtime/Core/Battle/Systems/StatusSystem.cs");
             string[] forbidden =
             {
                 "BattleTrigger",
@@ -694,9 +744,9 @@ namespace Combat.Tests.Architecture
         [Test]
         public void StatusInstance_SeparatesRuntimeDefinitionFromMutableState()
         {
-            Assert.That(File.Exists("Packages/com.joyfort.combat/Runtime/Core/Battle/Ecs/StatusRuntimeDefinition.cs"), Is.True);
+            Assert.That(FileExists("Packages/com.joyfort.combat/Runtime/Core/Battle/Ecs/StatusRuntimeDefinition.cs"), Is.True);
 
-            string text = File.ReadAllText("Packages/com.joyfort.combat/Runtime/Core/Battle/Ecs/StatusComponents.cs");
+            string text = ReadText("Packages/com.joyfort.combat/Runtime/Core/Battle/Ecs/StatusComponents.cs");
             string[] required =
             {
                 "StatusRuntimeDefinition Definition",
@@ -734,9 +784,9 @@ namespace Combat.Tests.Architecture
         [Test]
         public void BattleEffectResolver_DelegatesStatusApplication()
         {
-            Assert.That(File.Exists("Packages/com.joyfort.combat/Runtime/Core/Battle/Ecs/StatusApplicationResolver.cs"), Is.True);
+            Assert.That(FileExists("Packages/com.joyfort.combat/Runtime/Core/Battle/Ecs/StatusApplicationResolver.cs"), Is.True);
 
-            string text = File.ReadAllText("Packages/com.joyfort.combat/Runtime/Core/Battle/Ecs/BattleEffectResolver.cs");
+            string text = ReadText("Packages/com.joyfort.combat/Runtime/Core/Battle/Ecs/BattleEffectResolver.cs");
             string[] required =
             {
                 "StatusApplicationResolver.ApplyOrRefresh"
@@ -770,7 +820,7 @@ namespace Combat.Tests.Architecture
         [Test]
         public void ProjectileSystem_DoesNotApplyDamageDirectly()
         {
-            string text = File.ReadAllText("Packages/com.joyfort.combat/Runtime/Core/Battle/Systems/ProjectileSystem.cs");
+            string text = ReadText("Packages/com.joyfort.combat/Runtime/Core/Battle/Systems/ProjectileSystem.cs");
             string[] forbidden =
             {
                 "HealthComponents.Set",
@@ -813,7 +863,7 @@ namespace Combat.Tests.Architecture
 
             foreach (string file in files)
             {
-                string text = File.ReadAllText(file);
+                string text = ReadText(file);
                 foreach (string term in forbidden)
                 {
                     if (text.Contains(term))
@@ -829,7 +879,7 @@ namespace Combat.Tests.Architecture
         [Test]
         public void BattleModifierResolver_IsPureCoreCalculation()
         {
-            string text = File.ReadAllText("Packages/com.joyfort.combat/Runtime/Core/Battle/Systems/BattleModifierResolver.cs");
+            string text = ReadText("Packages/com.joyfort.combat/Runtime/Core/Battle/Systems/BattleModifierResolver.cs");
             string[] forbidden =
             {
                 "BattleWorld",
@@ -855,7 +905,7 @@ namespace Combat.Tests.Architecture
         [Test]
         public void Runtime_HasNoEngineReferences()
         {
-            string json = File.ReadAllText("Packages/com.joyfort.combat/Runtime/Runtime/Combat.Runtime.asmdef");
+            string json = ReadText("Packages/com.joyfort.combat/Runtime/Runtime/Combat.Runtime.asmdef");
 
             Assert.That(json, Does.Contain("\"Combat.Core\""));
             Assert.That(json, Does.Contain("\"Combat.Foundation\""));
@@ -922,7 +972,7 @@ namespace Combat.Tests.Architecture
         [Test]
         public void VisualCommandDispatcher_MapsActionVisualsFromAbilityStarted()
         {
-            string text = File.ReadAllText("Packages/com.joyfort.combat/Runtime/Runtime/Display/VisualCommandDispatcher.cs");
+            string text = ReadText("Packages/com.joyfort.combat/Runtime/Runtime/Display/VisualCommandDispatcher.cs");
 
             Assert.That(text, Does.Contain("case BattleEventType.AbilityStarted:"));
             Assert.That(text, Does.Contain("VisualCommand.PlayAction"));
@@ -948,11 +998,11 @@ namespace Combat.Tests.Architecture
 
             foreach (string root in roots)
             {
-                string[] files = Directory.GetFiles(root, "*.cs", SearchOption.AllDirectories);
+                string[] files = GetFiles(root, "*.cs", SearchOption.AllDirectories);
                 for (var i = 0; i < files.Length; i++)
                 {
                     string file = files[i].Replace('\\', '/');
-                    string text = File.ReadAllText(file);
+                    string text = ReadText(file);
                     foreach (string term in forbidden)
                     {
                         if (text.Contains(term))
@@ -969,7 +1019,7 @@ namespace Combat.Tests.Architecture
         [Test]
         public void AbilityAuthoring_UsesEffectFramesOnly()
         {
-            string text = File.ReadAllText("Packages/com.joyfort.combat/Runtime/Unity/Authoring/AbilityConfigAsset.cs");
+            string text = ReadText("Packages/com.joyfort.combat/Runtime/Unity/Authoring/AbilityConfigAsset.cs");
             int assetClassStart = text.IndexOf("public sealed class AbilityConfigAsset", System.StringComparison.Ordinal);
             Assert.That(assetClassStart, Is.GreaterThanOrEqualTo(0));
             string assetClassText = text.Substring(assetClassStart);
@@ -983,13 +1033,13 @@ namespace Combat.Tests.Architecture
         [Test]
         public void ProjectileHitPolicy_IsOwnedByProjectileDefinitionAndRuntime()
         {
-            string projectileData = File.ReadAllText(
+            string projectileData = ReadText(
                 "Packages/com.joyfort.combat/Runtime/Core/Battle/Ecs/ProjectileData.cs");
-            string projectileComponent = File.ReadAllText(
+            string projectileComponent = ReadText(
                 "Packages/com.joyfort.combat/Runtime/Core/Battle/Ecs/ProjectileComponents.cs");
-            string projectileAsset = File.ReadAllText(
+            string projectileAsset = ReadText(
                 "Packages/com.joyfort.combat/Runtime/Unity/Authoring/ProjectileConfigAsset.cs");
-            string emitterAuthoring = File.ReadAllText(
+            string emitterAuthoring = ReadText(
                 "Packages/com.joyfort.combat/Runtime/Unity/Authoring/ProjectileAuthoringConfigs.cs");
 
             Assert.That(projectileData, Does.Contain("ProjectileHitPolicy"));
@@ -1010,11 +1060,11 @@ namespace Combat.Tests.Architecture
 
             foreach (string root in roots)
             {
-                string[] files = Directory.GetFiles(root, "*.cs", SearchOption.AllDirectories);
+                string[] files = GetFiles(root, "*.cs", SearchOption.AllDirectories);
                 for (var i = 0; i < files.Length; i++)
                 {
                     string file = files[i].Replace('\\', '/');
-                    string text = File.ReadAllText(file);
+                    string text = ReadText(file);
                     if (text.Contains("ScriptableObject") || text.Contains("UnityEngine"))
                     {
                         offenders.Add(file);
@@ -1037,11 +1087,11 @@ namespace Combat.Tests.Architecture
 
             foreach (string root in roots)
             {
-                string[] files = Directory.GetFiles(root, "*.cs", SearchOption.AllDirectories);
+                string[] files = GetFiles(root, "*.cs", SearchOption.AllDirectories);
                 for (var i = 0; i < files.Length; i++)
                 {
                     string file = files[i].Replace('\\', '/');
-                    string text = File.ReadAllText(file);
+                    string text = ReadText(file);
                     if (text.Contains("EntityId"))
                     {
                         offenders.Add(file);
@@ -1071,11 +1121,11 @@ namespace Combat.Tests.Architecture
 
             foreach (string root in roots)
             {
-                string[] files = Directory.GetFiles(root, "*.cs", SearchOption.AllDirectories);
+                string[] files = GetFiles(root, "*.cs", SearchOption.AllDirectories);
                 for (var i = 0; i < files.Length; i++)
                 {
                     string file = files[i].Replace('\\', '/');
-                    string text = File.ReadAllText(file);
+                    string text = ReadText(file);
                     foreach (string term in forbidden)
                     {
                         if (text.Contains(term))
@@ -1110,11 +1160,11 @@ namespace Combat.Tests.Architecture
 
             foreach (string root in roots)
             {
-                string[] files = Directory.GetFiles(root, "*.cs", SearchOption.AllDirectories);
+                string[] files = GetFiles(root, "*.cs", SearchOption.AllDirectories);
                 for (var i = 0; i < files.Length; i++)
                 {
                     string file = files[i].Replace('\\', '/');
-                    string text = File.ReadAllText(file);
+                    string text = ReadText(file);
                     foreach (string term in forbidden)
                     {
                         if (text.Contains(term))
@@ -1142,7 +1192,7 @@ namespace Combat.Tests.Architecture
 
             foreach (string file in resolverFiles)
             {
-                string text = File.ReadAllText(file);
+                string text = ReadText(file);
                 Assert.That(text, Does.Contain("namespace Combat.Core.Battle"), file);
                 Assert.That(text, Does.Match(@"internal\s+(static\s+)?(?:sealed\s+)?class\s+Battle"), file);
             }
@@ -1151,11 +1201,11 @@ namespace Combat.Tests.Architecture
         [Test]
         public void BattleSimulationPhasePipeline_IsInternalCoreType()
         {
-            string pipelineText = File.ReadAllText("Packages/com.joyfort.combat/Runtime/Core/Battle/BattleSimulationPhasePipeline.cs");
+            string pipelineText = ReadText("Packages/com.joyfort.combat/Runtime/Core/Battle/BattleSimulationPhasePipeline.cs");
             Assert.That(pipelineText, Does.Contain("namespace Combat.Core.Battle"));
             Assert.That(pipelineText, Does.Match(@"internal\s+static\s+class\s+BattleSimulationPhasePipeline"));
 
-            string simulationText = File.ReadAllText("Packages/com.joyfort.combat/Runtime/Core/Battle/BattleSimulation.cs");
+            string simulationText = ReadText("Packages/com.joyfort.combat/Runtime/Core/Battle/BattleSimulation.cs");
             Assert.That(simulationText, Does.Contain("BattleSimulationPhasePipeline.Run(this, inputFrame);"));
             Assert.That(simulationText, Does.Not.Contain("StatusSystem.Run(_world"));
             Assert.That(simulationText, Does.Not.Contain("ProjectileSystem.Run(_world"));
@@ -1165,7 +1215,7 @@ namespace Combat.Tests.Architecture
         [Test]
         public void ProductionCode_DoesNotContainUnitStateCompatibilityModel()
         {
-            string[] files = Directory.GetFiles("Packages/com.joyfort.combat", "*.cs", SearchOption.AllDirectories);
+            string[] files = GetFiles("Packages/com.joyfort.combat", "*.cs", SearchOption.AllDirectories);
             var offenders = new List<string>();
 
             for (var i = 0; i < files.Length; i++)
@@ -1176,7 +1226,7 @@ namespace Combat.Tests.Architecture
                     continue;
                 }
 
-                string text = File.ReadAllText(file);
+                string text = ReadText(file);
                 if (text.Contains("UnitState"))
                 {
                     offenders.Add(file);
@@ -1189,7 +1239,7 @@ namespace Combat.Tests.Architecture
         [Test]
         public void ProductionCode_DoesNotContainLegacySpawnAuthoringModel()
         {
-            string[] files = Directory.GetFiles("Packages/com.joyfort.combat", "*.cs", SearchOption.AllDirectories);
+            string[] files = GetFiles("Packages/com.joyfort.combat", "*.cs", SearchOption.AllDirectories);
             string[] forbidden =
             {
                 string.Concat("Unit", "Definition"),
@@ -1210,7 +1260,7 @@ namespace Combat.Tests.Architecture
                     continue;
                 }
 
-                string text = File.ReadAllText(file);
+                string text = ReadText(file);
                 foreach (string term in forbidden)
                 {
                     if (text.Contains(term))
@@ -1221,6 +1271,74 @@ namespace Combat.Tests.Architecture
             }
 
             Assert.That(offenders, Is.Empty, string.Join("\n", offenders.OrderBy(path => path)));
+        }
+
+        private static string ResolvePackageRoot()
+        {
+            UnityPackageInfo package = UnityPackageInfo.FindForAssembly(
+                typeof(AssemblyReferenceGuardTests).Assembly);
+            if (package == null || string.IsNullOrWhiteSpace(package.resolvedPath))
+            {
+                throw new InvalidOperationException(
+                    "Could not resolve the physical com.joyfort.combat package root.");
+            }
+
+            return package.resolvedPath;
+        }
+
+        private static string ResolvePath(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                throw new ArgumentException("A package path is required.", nameof(path));
+            }
+
+            string normalized = path.Replace('\\', '/');
+            if (string.Equals(
+                    normalized,
+                    VirtualPackageRoot,
+                    StringComparison.Ordinal))
+            {
+                return ResolvedPackageRoot;
+            }
+
+            string prefix = VirtualPackageRoot + "/";
+            if (normalized.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                string relativePath = normalized.Substring(prefix.Length)
+                    .Replace('/', Path.DirectorySeparatorChar);
+                return Path.Combine(ResolvedPackageRoot, relativePath);
+            }
+
+            if (Path.IsPathRooted(path))
+            {
+                return path;
+            }
+
+            throw new ArgumentException(
+                $"Path must be rooted under {VirtualPackageRoot}: {path}",
+                nameof(path));
+        }
+
+        private static string ReadText(string path)
+        {
+            return System.IO.File.ReadAllText(ResolvePath(path));
+        }
+
+        private static bool FileExists(string path)
+        {
+            return System.IO.File.Exists(ResolvePath(path));
+        }
+
+        private static string[] GetFiles(
+            string path,
+            string searchPattern,
+            SearchOption searchOption)
+        {
+            return System.IO.Directory.GetFiles(
+                ResolvePath(path),
+                searchPattern,
+                searchOption);
         }
     }
 
@@ -1618,5 +1736,6 @@ namespace Combat.Tests.Architecture
                 throw new InvalidOperationException("Truncated IL operand.");
             }
         }
+
     }
 }

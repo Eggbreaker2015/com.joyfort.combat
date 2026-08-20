@@ -90,6 +90,15 @@ namespace Combat.Runtime.Display
                         battleEvent.EffectProjectileId,
                         battleEvent.DamageTags)));
                     break;
+                case BattleEventType.DamageAbsorbed:
+                    _commandSink.Dispatch(VisualCommand.PlayBarrier(
+                        new BarrierViewSnapshot(
+                            battleEvent.SourceUnitId,
+                            battleEvent.TargetUnitId,
+                            battleEvent.Amount,
+                            battleEvent.StatusId,
+                            battleEvent.BarrierRemaining)));
+                    break;
                 case BattleEventType.HealingApplied:
                     _commandSink.Dispatch(VisualCommand.PlayHeal(new HealingViewSnapshot(
                         battleEvent.SourceUnitId,
@@ -110,7 +119,8 @@ namespace Combat.Runtime.Display
                         battleEvent.ProjectileId,
                         battleEvent.TeamId,
                         battleEvent.SourceUnitId,
-                        battleEvent.Position)));
+                        battleEvent.Position,
+                        battleEvent.ProjectileCategory)));
                     break;
                 case BattleEventType.ProjectileMoved:
                     _commandSink.Dispatch(VisualCommand.MoveProjectile(battleEvent.ProjectileId, battleEvent.Position));
@@ -141,6 +151,8 @@ namespace Combat.Runtime.Display
                         default,
                         battleEvent.StatusId,
                         battleEvent.StatusPolarity)));
+                    break;
+                case BattleEventType.StatusResisted:
                     break;
             }
         }

@@ -98,6 +98,66 @@ namespace Combat.Tests.Core
         }
 
         [Test]
+        public void Run_TargetMovesBehindWallAfterStart_StillReleases()
+        {
+            var map = new BattleSpatialMapDefinition(new[]
+            {
+                new BattleSpatialEntryDefinition(
+                    stableId: 1,
+                    shapeType: BattleSpatialShapeType.Aabb,
+                    center: new BattleVector2(1f, 0f),
+                    radius: BattleScalar.Zero,
+                    size: new BattleVector2(0.2f, 2f),
+                    categoryBits: BattleSpatialCategories.Blocking,
+                    maskBits: uint.MaxValue)
+            });
+            var world = new BattleWorld(map);
+            SpawnCombatant(
+                world,
+                new UnitId(1),
+                new TeamId(1),
+                BattleVector2.Zero,
+                abilities: new[]
+                {
+                    TestCombatants.AbilitySpawn(
+                        "windup-shot",
+                        3f,
+                        6,
+                        2)
+                });
+            SpawnCombatant(
+                world,
+                new UnitId(2),
+                new TeamId(2),
+                new BattleVector2(0.5f, 0f));
+            Assert.That(world.TryFindEntity(new UnitId(1), out EntityId source), Is.True);
+            Assert.That(world.TryFindEntity(new UnitId(2), out EntityId target), Is.True);
+            world.UnitActionComponents.Set(
+                source,
+                UnitActionComponent.Ability(
+                    abilityIndex: 1,
+                    abilityId: "windup-shot",
+                    target: target,
+                    startedTick: new BattleTick(1),
+                    releaseTick: new BattleTick(3),
+                    endTick: new BattleTick(4),
+                    locks: AbilityDefinition.DefaultActionLocks));
+            world.PositionComponents.Set(
+                target,
+                new PositionComponent(
+                    new BattleVector2(2f, 0f),
+                    BattleScalar.FromFloat(0.25f)));
+
+            UnitActionExecutionSystem.Run(
+                world,
+                new EventBuffer<BattleEvent>(),
+                new EventSequence(),
+                new BattleTick(3));
+
+            Assert.That(world.CommandBuffer.EffectCommands, Has.Count.EqualTo(1));
+        }
+
+        [Test]
         public void Run_WhenReleaseAndEndShareTickReleasesThenEnds()
         {
             BattleWorld world = CreateWorldWithSkillAction(out EntityId source, out _);

@@ -162,8 +162,11 @@ namespace Combat.Core.Battle
                 areaEffect.Radius,
                 candidates);
 
-            var targets = new EntityId[candidates.Count];
-            for (var i = 0; i < candidates.Count; i++)
+            int targetCount = areaEffect.HasTargetLimit
+                ? Math.Min(candidates.Count, areaEffect.MaxTargets)
+                : candidates.Count;
+            var targets = new EntityId[targetCount];
+            for (var i = 0; i < targetCount; i++)
             {
                 targets[i] = candidates[i].Entity;
             }
@@ -226,7 +229,28 @@ namespace Combat.Core.Battle
                 modifiedDamage,
                 command.TriggerPolicy,
                 command.Context);
-            int actualDamage = targetHealth.Current <= context.ResolvedAmount ? targetHealth.Current : context.ResolvedAmount;
+            if (context.ResolvedAmount <= 0)
+            {
+                return;
+            }
+
+            TargetingSystem.RecordDamageSource(
+                world,
+                command.Source,
+                command.Target);
+            int damageAfterBarrier = ApplyBarriers(
+                world,
+                command.Target,
+                sourceUnitId,
+                targetUnitId,
+                context.ResolvedAmount,
+                context.EffectContext,
+                events,
+                eventSequence,
+                tick);
+            int actualDamage = targetHealth.Current <= damageAfterBarrier
+                ? targetHealth.Current
+                : damageAfterBarrier;
             if (actualDamage <= 0)
             {
                 return;
@@ -235,10 +259,6 @@ namespace Combat.Core.Battle
             int nextHealth = targetHealth.Current - actualDamage;
             world.HealthComponents.Set(command.Target, new HealthComponent(nextHealth));
             events.Write(BattleEvent.DamageApplied(eventSequence.Next(), tick, sourceUnitId, targetUnitId, actualDamage, context.EffectContext));
-            TargetingSystem.RecordDamageSource(
-                world,
-                command.Source,
-                command.Target);
 
             if (command.TriggerPolicy == BattleEffectTriggerPolicy.CanTriggerReactions)
             {
@@ -254,6 +274,76 @@ namespace Combat.Core.Battle
                     context.EffectContext,
                     command.TriggerPolicy));
             }
+        }
+
+        private static int ApplyBarriers(
+            BattleWorld world,
+            EntityId target,
+            UnitId sourceUnitId,
+            UnitId targetUnitId,
+            int incomingDamage,
+            BattleEffectContext effectContext,
+            EventBuffer<BattleEvent> events,
+            EventSequence eventSequence,
+            BattleTick tick)
+        {
+            if (incomingDamage <= 0
+                || !world.StatusComponents.TryGet(target, out StatusComponent component))
+            {
+                return incomingDamage;
+            }
+
+            IReadOnlyList<StatusInstance> statuses = component.Statuses;
+            var nextStatuses = new List<StatusInstance>(statuses.Count);
+            int remainingDamage = incomingDamage;
+            var changed = false;
+            for (var i = 0; i < statuses.Count; i++)
+            {
+                StatusInstance status = statuses[i];
+                if (remainingDamage <= 0 || status.BarrierRemaining <= 0)
+                {
+                    nextStatuses.Add(status);
+                    continue;
+                }
+
+                int absorbed = status.BarrierRemaining <= remainingDamage
+                    ? status.BarrierRemaining
+                    : remainingDamage;
+                int barrierRemaining = status.BarrierRemaining - absorbed;
+                remainingDamage -= absorbed;
+                changed = true;
+                events.Write(BattleEvent.DamageAbsorbed(
+                    eventSequence.Next(),
+                    tick,
+                    sourceUnitId,
+                    targetUnitId,
+                    absorbed,
+                    status.Id,
+                    status.Polarity,
+                    barrierRemaining,
+                    effectContext));
+
+                if (barrierRemaining > 0)
+                {
+                    nextStatuses.Add(status.WithBarrierRemaining(barrierRemaining));
+                }
+                else
+                {
+                    events.Write(BattleEvent.StatusExpired(
+                        eventSequence.Next(),
+                        tick,
+                        targetUnitId,
+                        status.Id,
+                        status.Polarity));
+                }
+            }
+
+            if (changed)
+            {
+                world.StatusComponents.Set(target, component.WithStatuses(nextStatuses));
+            }
+
+            return remainingDamage;
         }
 
         private static IReadOnlyList<StatusInstance> GetStatusesOrEmpty(BattleWorld world, EntityId entity)
@@ -279,8 +369,29 @@ namespace Combat.Core.Battle
             }
 
             StatusApplicationResult result = StatusApplicationResolver.ApplyOrRefresh(world, command.Source, command.Target, command.Status);
+            if (result.WasResisted)
+            {
+                events.Write(BattleEvent.StatusResisted(
+                    eventSequence.Next(),
+                    tick,
+                    sourceUnitId,
+                    targetUnitId,
+                    result.Id,
+                    result.Polarity));
+                return;
+            }
+
             BattleStatResolver.ClampHealthToEffectiveMax(world, command.Target);
             events.Write(BattleEvent.StatusApplied(eventSequence.Next(), tick, sourceUnitId, targetUnitId, result.Id, result.Polarity));
+            if (result.ControlEffect == StatusControlEffect.Stun)
+            {
+                UnitActionExecutionSystem.InterruptAction(
+                    world,
+                    command.Target,
+                    events,
+                    eventSequence,
+                    tick);
+            }
         }
 
         private static bool CanApplyUnitEffect(BattleWorld world, EntityId source, EntityId target, BattleEffectExecutionKind executionKind)

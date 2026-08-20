@@ -16,7 +16,14 @@ namespace Combat.Core.Battle
         private int _nextProjectileIdValue = 1;
 
         public BattleWorld()
+            : this(BattleSpatialMapDefinition.Empty)
         {
+        }
+
+        public BattleWorld(BattleSpatialMapDefinition spatialMap)
+        {
+            SpatialMap = spatialMap
+                ?? throw new ArgumentNullException(nameof(spatialMap));
             CommandBuffer = new EntityCommandBuffer();
             _unitIndex = new UniqueComponentIndex<UnitComponent, UnitId>(component => component.UnitId, nameof(UnitId));
             _projectileIndex = new UniqueComponentIndex<ProjectileComponent, ProjectileId>(component => component.ProjectileId, nameof(ProjectileId));
@@ -28,7 +35,10 @@ namespace Combat.Core.Battle
             BaseStatsComponents = RegisterComponentStorage<BaseStatsComponent>();
             LifeStateComponents = RegisterComponentStorage<LifeStateComponent>();
             BrainComponents = RegisterComponentStorage<BrainComponent>();
-            IntentComponents = RegisterComponentStorage<IntentComponent>();
+            UnitOrderComponents =
+                RegisterComponentStorage<UnitOrderComponent>();
+            UnitActionRequestComponents =
+                RegisterComponentStorage<UnitActionRequestComponent>();
             GarrisonedComponents = RegisterComponentStorage<GarrisonedComponent>();
             TargetComponents = RegisterComponentStorage<TargetComponent>();
             TargetingBehaviorComponents = RegisterComponentStorage<TargetingBehaviorComponent>();
@@ -41,6 +51,7 @@ namespace Combat.Core.Battle
         }
 
         public EntityCommandBuffer CommandBuffer { get; }
+        public BattleSpatialMapDefinition SpatialMap { get; }
         public ComponentStorage<UnitComponent> UnitComponents { get; }
         public ComponentStorage<TeamComponent> TeamComponents { get; }
         public ComponentStorage<PositionComponent> PositionComponents { get; }
@@ -49,7 +60,8 @@ namespace Combat.Core.Battle
         public ComponentStorage<BaseStatsComponent> BaseStatsComponents { get; }
         public ComponentStorage<LifeStateComponent> LifeStateComponents { get; }
         public ComponentStorage<BrainComponent> BrainComponents { get; }
-        public ComponentStorage<IntentComponent> IntentComponents { get; }
+        public ComponentStorage<UnitOrderComponent> UnitOrderComponents { get; }
+        public ComponentStorage<UnitActionRequestComponent> UnitActionRequestComponents { get; }
         public ComponentStorage<GarrisonedComponent> GarrisonedComponents { get; }
         public ComponentStorage<TargetComponent> TargetComponents { get; }
         public ComponentStorage<TargetingBehaviorComponent> TargetingBehaviorComponents { get; }
@@ -198,6 +210,49 @@ namespace Combat.Core.Battle
         public void FlushActionCommands(EventBuffer<BattleEvent> events, EventSequence eventSequence, BattleTick tick)
         {
             BattleActionResolver.FlushActionCommands(this, events, eventSequence, tick);
+        }
+
+        public void ClearActiveStatuses(
+            EventBuffer<BattleEvent> events,
+            EventSequence eventSequence,
+            BattleTick tick)
+        {
+            IReadOnlyList<EntityId> statusEntities = StatusComponents.Entities;
+            var owners = new EntityId[statusEntities.Count];
+            for (var i = 0; i < statusEntities.Count; i++)
+            {
+                owners[i] = statusEntities[i];
+            }
+
+            for (var i = 0; i < owners.Length; i++)
+            {
+                EntityId owner = owners[i];
+                if (!StatusComponents.TryGet(
+                        owner,
+                        out StatusComponent component))
+                {
+                    continue;
+                }
+
+                if (TryGetUnitId(owner, out UnitId unitId))
+                {
+                    for (var statusIndex = 0;
+                         statusIndex < component.Statuses.Count;
+                         statusIndex++)
+                    {
+                        StatusInstance status = component.Statuses[statusIndex];
+                        events.Write(BattleEvent.StatusExpired(
+                            eventSequence.Next(),
+                            tick,
+                            unitId,
+                            status.Id,
+                            status.Polarity));
+                    }
+                }
+
+                StatusComponents.Remove(owner);
+                BattleStatResolver.ClampHealthToEffectiveMax(this, owner);
+            }
         }
 
         public void DestroyActiveProjectiles(EventBuffer<BattleEvent> events, EventSequence eventSequence, BattleTick tick)

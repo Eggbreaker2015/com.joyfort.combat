@@ -15,6 +15,13 @@ namespace Combat.Unity.Authoring
         [SerializeField] private int _periodicDamage;
         [SerializeField] private int _maxStacks = 1;
         [SerializeField] private StatusStackPolicy _stackPolicy = StatusStackPolicy.RefreshDurationAndAddStack;
+        [SerializeField] private int _barrierCapacity;
+        [SerializeField, Range(0f, 100f)] private float _barrierMaximumPercent;
+        [SerializeField] private float _potency;
+        [SerializeField] private StatusControlEffect _controlEffect;
+        [SerializeField, Min(0f)] private float _controlProtectionSeconds;
+        [SerializeField] private StatusTargetingOverride _targetingOverride;
+        [SerializeField] private int _targetingPriority;
         [SerializeField] private BattleModifierConfig[] _modifiers = Array.Empty<BattleModifierConfig>();
         [SerializeField] private StatusTriggerConfig[] _triggers = Array.Empty<StatusTriggerConfig>();
 
@@ -25,6 +32,13 @@ namespace Combat.Unity.Authoring
         public int PeriodicDamage => _periodicDamage;
         public int MaxStacks => _maxStacks;
         public StatusStackPolicy StackPolicy => _stackPolicy;
+        public int BarrierCapacity => _barrierCapacity;
+        public float BarrierMaximumPercent => _barrierMaximumPercent;
+        public float Potency => _potency;
+        public StatusControlEffect ControlEffect => _controlEffect;
+        public float ControlProtectionSeconds => _controlProtectionSeconds;
+        public StatusTargetingOverride TargetingOverride => _targetingOverride;
+        public int TargetingPriority => _targetingPriority;
         public IReadOnlyList<BattleModifierConfig> Modifiers => _modifiers;
         public IReadOnlyList<StatusTriggerConfig> Triggers => _triggers;
     }

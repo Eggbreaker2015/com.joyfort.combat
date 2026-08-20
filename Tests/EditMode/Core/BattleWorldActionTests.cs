@@ -671,6 +671,307 @@ namespace Combat.Tests.Core
         }
 
         [Test]
+        public void FlushEffectCommands_BarrierAddsToPoolAndCapsAtMaxHealthFraction()
+        {
+            var world = new BattleWorld();
+            SpawnCombatant(world, new UnitId(1), new TeamId(1), BattleVector2.Zero, attackDamage: 1);
+            SpawnCombatant(world, new UnitId(2), new TeamId(1), new BattleVector2(1f, 0f), attackDamage: 1);
+            Assert.IsTrue(world.TryFindEntity(new UnitId(1), out EntityId source));
+            Assert.IsTrue(world.TryFindEntity(new UnitId(2), out EntityId target));
+            var barrier = new StatusApplicationData(
+                "shared-barrier",
+                StatusPolarity.Buff,
+                durationTicks: 5,
+                tickIntervalTicks: 5,
+                periodicDamage: 0,
+                modifiers: new BattleModifierData[0],
+                triggers: new BattleTriggerData[0],
+                maxStacks: 1,
+                stackPolicy: StatusStackPolicy.AddBarrierAndRefreshDuration,
+                barrierCapacity: 3,
+                barrierMaximumBasisPoints: 5000);
+
+            world.CommandBuffer.QueueEffect(BattleEffectCommand.ApplyStatus(source, target, barrier));
+            world.FlushEffectCommands(new EventBuffer<BattleEvent>(), new EventSequence(), new BattleTick(1));
+            StatusInstance first = world.StatusComponents.Get(target).Statuses[0];
+            world.StatusComponents.Set(
+                target,
+                world.StatusComponents.Get(target).WithStatuses(
+                    new[] { first.WithTiming(3, 3) }));
+            world.CommandBuffer.QueueEffect(BattleEffectCommand.ApplyStatus(source, target, barrier));
+            world.CommandBuffer.QueueEffect(BattleEffectCommand.ApplyStatus(source, target, barrier));
+            world.FlushEffectCommands(new EventBuffer<BattleEvent>(), new EventSequence(), new BattleTick(2));
+
+            StatusInstance pooled = world.StatusComponents.Get(target).Statuses[0];
+            Assert.AreEqual(5, pooled.BarrierRemaining);
+            Assert.AreEqual(5, pooled.BarrierMaximum);
+            Assert.AreEqual(5, pooled.DurationRemainingTicks);
+        }
+
+        [Test]
+        public void StatusSystem_PeriodicDamageScalesWithCurrentStackCount()
+        {
+            var world = new BattleWorld();
+            SpawnCombatant(world, new UnitId(1), new TeamId(1), BattleVector2.Zero, attackDamage: 1);
+            SpawnCombatant(world, new UnitId(2), new TeamId(2), new BattleVector2(1f, 0f), attackDamage: 1);
+            Assert.IsTrue(world.TryFindEntity(new UnitId(1), out EntityId source));
+            Assert.IsTrue(world.TryFindEntity(new UnitId(2), out EntityId target));
+            var poison = new StatusApplicationData(
+                "poison",
+                StatusPolarity.Debuff,
+                durationTicks: 5,
+                tickIntervalTicks: 1,
+                periodicDamage: 2,
+                modifiers: new BattleModifierData[0],
+                triggers: new BattleTriggerData[0],
+                maxStacks: 3,
+                stackPolicy: StatusStackPolicy.RefreshDurationAndAddStack);
+
+            for (var i = 0; i < 3; i++)
+            {
+                world.CommandBuffer.QueueEffect(BattleEffectCommand.ApplyStatus(source, target, poison));
+            }
+
+            world.FlushEffectCommands(new EventBuffer<BattleEvent>(), new EventSequence(), new BattleTick(1));
+            StatusSystem.Run(world, new EventBuffer<BattleEvent>(), new EventSequence(), new BattleTick(2));
+            world.FlushEffectCommands(new EventBuffer<BattleEvent>(), new EventSequence(), new BattleTick(2));
+
+            Assert.AreEqual(4, world.HealthComponents.Get(target).Current);
+        }
+
+        [Test]
+        public void FlushEffectCommands_RefreshDurationDoesNotStackAndKeepsLongerDuration()
+        {
+            var world = new BattleWorld();
+            SpawnCombatant(world, new UnitId(1), new TeamId(1), BattleVector2.Zero, attackDamage: 1);
+            SpawnCombatant(world, new UnitId(2), new TeamId(2), new BattleVector2(1f, 0f), attackDamage: 1);
+            SpawnCombatant(world, new UnitId(3), new TeamId(1), new BattleVector2(2f, 0f), attackDamage: 1);
+            Assert.IsTrue(world.TryFindEntity(new UnitId(1), out EntityId source));
+            Assert.IsTrue(world.TryFindEntity(new UnitId(2), out EntityId target));
+            Assert.IsTrue(world.TryFindEntity(new UnitId(3), out EntityId latestSource));
+            var mark = new StatusApplicationData(
+                "mark",
+                StatusPolarity.Debuff,
+                durationTicks: 5,
+                tickIntervalTicks: 5,
+                periodicDamage: 0,
+                modifiers: new BattleModifierData[0],
+                triggers: new BattleTriggerData[0],
+                maxStacks: 1,
+                stackPolicy: StatusStackPolicy.RefreshDuration);
+
+            world.CommandBuffer.QueueEffect(BattleEffectCommand.ApplyStatus(source, target, mark));
+            world.FlushEffectCommands(new EventBuffer<BattleEvent>(), new EventSequence(), new BattleTick(1));
+            StatusInstance first = world.StatusComponents.Get(target).Statuses[0];
+            world.StatusComponents.Set(
+                target,
+                world.StatusComponents.Get(target).WithStatuses(
+                    new[] { first.WithTiming(4, 4) }));
+            var shorter = new StatusApplicationData(
+                "mark",
+                StatusPolarity.Debuff,
+                durationTicks: 2,
+                tickIntervalTicks: 2,
+                periodicDamage: 0,
+                modifiers: new BattleModifierData[0],
+                triggers: new BattleTriggerData[0],
+                maxStacks: 1,
+                stackPolicy: StatusStackPolicy.RefreshDuration);
+            world.CommandBuffer.QueueEffect(BattleEffectCommand.ApplyStatus(latestSource, target, shorter));
+            world.FlushEffectCommands(new EventBuffer<BattleEvent>(), new EventSequence(), new BattleTick(2));
+
+            StatusInstance refreshed = world.StatusComponents.Get(target).Statuses[0];
+            Assert.AreEqual(1, refreshed.StackCount);
+            Assert.AreEqual(4, refreshed.DurationRemainingTicks);
+            Assert.AreEqual(latestSource, refreshed.Source);
+        }
+
+        [Test]
+        public void FlushEffectCommands_KeepStrongerRetainsPotencyAndRefreshesLongerDuration()
+        {
+            var world = new BattleWorld();
+            SpawnCombatant(world, new UnitId(1), new TeamId(1), BattleVector2.Zero, attackDamage: 1);
+            SpawnCombatant(world, new UnitId(2), new TeamId(2), new BattleVector2(1f, 0f), attackDamage: 1);
+            Assert.IsTrue(world.TryFindEntity(new UnitId(1), out EntityId strongSource));
+            Assert.IsTrue(world.TryFindEntity(new UnitId(2), out EntityId target));
+            SpawnCombatant(world, new UnitId(3), new TeamId(1), new BattleVector2(2f, 0f), attackDamage: 1);
+            Assert.IsTrue(world.TryFindEntity(new UnitId(3), out EntityId weakSource));
+            var strongSlow = CreateSlowApplication(durationTicks: 3, potency: 4000, percent: -0.4f);
+            var weakSlow = CreateSlowApplication(durationTicks: 5, potency: 2000, percent: -0.2f);
+
+            world.CommandBuffer.QueueEffect(BattleEffectCommand.ApplyStatus(strongSource, target, strongSlow));
+            world.FlushEffectCommands(new EventBuffer<BattleEvent>(), new EventSequence(), new BattleTick(1));
+            world.CommandBuffer.QueueEffect(BattleEffectCommand.ApplyStatus(weakSource, target, weakSlow));
+            world.FlushEffectCommands(new EventBuffer<BattleEvent>(), new EventSequence(), new BattleTick(2));
+
+            StatusInstance retained = world.StatusComponents.Get(target).Statuses[0];
+            Assert.AreEqual(BattleScalar.FromInt(4000), retained.Potency);
+            Assert.AreEqual(strongSource, retained.Source);
+            Assert.AreEqual(5, retained.DurationRemainingTicks);
+            Assert.AreEqual(BattleScalar.FromFloat(-0.4f), retained.Modifiers[0].Value);
+        }
+
+        [Test]
+        public void FlushEffectCommands_StunInterruptsActionAndProtectionRejectsChainedControl()
+        {
+            var world = new BattleWorld();
+            SpawnCombatant(world, new UnitId(1), new TeamId(1), BattleVector2.Zero, attackDamage: 1);
+            SpawnCombatant(
+                world,
+                new UnitId(2),
+                new TeamId(2),
+                new BattleVector2(1f, 0f),
+                attackDamage: 1,
+                abilities: new[]
+                {
+                    TestCombatants.AbilitySpawn(
+                        "long-cast",
+                        range: 2f,
+                        damage: 2,
+                        cooldownTicks: 3,
+                        windupTicks: 3)
+                });
+            Assert.IsTrue(world.TryFindEntity(new UnitId(1), out EntityId source));
+            Assert.IsTrue(world.TryFindEntity(new UnitId(2), out EntityId target));
+            world.CommandBuffer.QueueAction(BattleActionCommand.UseAbility(target, source, abilityIndex: 1));
+            world.FlushActionCommands(new EventBuffer<BattleEvent>(), new EventSequence(), new BattleTick(1));
+            AssertStartedAbilityAction(world, target, 1, "long-cast", source, new BattleTick(1), new BattleTick(4), new BattleTick(4));
+            var events = new EventBuffer<BattleEvent>();
+            var sequence = new EventSequence();
+
+            world.CommandBuffer.QueueEffect(BattleEffectCommand.ApplyStatus(
+                source,
+                target,
+                CreateControlledApplication("stun", StatusControlEffect.Stun)));
+            world.FlushEffectCommands(events, sequence, new BattleTick(2));
+            AssertNoActiveAction(world, target);
+            Assert.IsFalse(UnitControlRules.CanMove(world, target));
+            Assert.IsFalse(UnitControlRules.CanTurn(world, target));
+            Assert.IsFalse(UnitControlRules.CanStartAction(world, target));
+
+            world.CommandBuffer.QueueEffect(BattleEffectCommand.ApplyStatus(
+                source,
+                target,
+                CreateControlledApplication("root", StatusControlEffect.Root)));
+            world.FlushEffectCommands(events, sequence, new BattleTick(2));
+
+            Assert.AreEqual(1, world.StatusComponents.Get(target).Statuses.Count);
+            Assert.AreEqual("stun", world.StatusComponents.Get(target).Statuses[0].Id);
+            Assert.AreEqual(1, CountEvents(events.AsStream(), BattleEventType.StatusResisted));
+            Assert.AreEqual(1, CountEvents(events.AsStream(), BattleEventType.AbilityEnded));
+
+            for (var tickValue = 3; tickValue <= 7; tickValue++)
+            {
+                StatusSystem.Run(
+                    world,
+                    events,
+                    sequence,
+                    new BattleTick(tickValue));
+            }
+
+            world.CommandBuffer.QueueEffect(BattleEffectCommand.ApplyStatus(
+                source,
+                target,
+                CreateControlledApplication("root", StatusControlEffect.Root)));
+            world.FlushEffectCommands(events, sequence, new BattleTick(7));
+            Assert.AreEqual("root", world.StatusComponents.Get(target).Statuses[0].Id);
+            Assert.AreEqual(2, CountEvents(events.AsStream(), BattleEventType.StatusApplied));
+        }
+
+        [Test]
+        public void FlushEffectCommands_NonControlStatusPreservesControlProtectionState()
+        {
+            var world = new BattleWorld();
+            SpawnCombatant(world, new UnitId(1), new TeamId(1), BattleVector2.Zero, attackDamage: 1);
+            SpawnCombatant(world, new UnitId(2), new TeamId(2), new BattleVector2(1f, 0f), attackDamage: 1);
+            Assert.IsTrue(world.TryFindEntity(new UnitId(1), out EntityId source));
+            Assert.IsTrue(world.TryFindEntity(new UnitId(2), out EntityId target));
+            world.CommandBuffer.QueueEffect(BattleEffectCommand.ApplyStatus(
+                source,
+                target,
+                CreateControlledApplication("root", StatusControlEffect.Root)));
+            world.FlushEffectCommands(new EventBuffer<BattleEvent>(), new EventSequence(), new BattleTick(1));
+            int protectionBefore = world.StatusComponents.Get(target).ControlProtectionRemainingTicks;
+
+            var mark = new StatusApplicationData(
+                "mark",
+                StatusPolarity.Debuff,
+                durationTicks: 5,
+                tickIntervalTicks: 5,
+                periodicDamage: 0,
+                modifiers: new BattleModifierData[0],
+                triggers: new BattleTriggerData[0],
+                maxStacks: 1,
+                stackPolicy: StatusStackPolicy.RefreshDuration);
+            world.CommandBuffer.QueueEffect(BattleEffectCommand.ApplyStatus(source, target, mark));
+            world.FlushEffectCommands(new EventBuffer<BattleEvent>(), new EventSequence(), new BattleTick(1));
+
+            Assert.AreEqual(
+                protectionBefore,
+                world.StatusComponents.Get(target).ControlProtectionRemainingTicks);
+            world.CommandBuffer.QueueEffect(BattleEffectCommand.ApplyStatus(
+                source,
+                target,
+                CreateControlledApplication("stun", StatusControlEffect.Stun)));
+            var events = new EventBuffer<BattleEvent>();
+            world.FlushEffectCommands(events, new EventSequence(), new BattleTick(1));
+            Assert.AreEqual(1, CountEvents(events.AsStream(), BattleEventType.StatusResisted));
+        }
+
+        [Test]
+        public void FlushEffectCommands_ControlResistanceShortensRepeatedControlAndResetsAfterWindow()
+        {
+            var world = new BattleWorld();
+            SpawnCombatant(world, new UnitId(1), new TeamId(1), BattleVector2.Zero, attackDamage: 1);
+            SpawnCombatant(
+                world,
+                new UnitId(2),
+                new TeamId(2),
+                new BattleVector2(1f, 0f),
+                attackDamage: 1,
+                controlResistance: ControlResistanceData.Configured(
+                    initialDurationBasisPoints: 7000,
+                    resistancePerApplicationBasisPoints: 2000,
+                    minimumDurationBasisPoints: 3000,
+                    resistanceWindowTicks: 5));
+            Assert.IsTrue(world.TryFindEntity(new UnitId(1), out EntityId source));
+            Assert.IsTrue(world.TryFindEntity(new UnitId(2), out EntityId target));
+            StatusApplicationData root = CreateControlledApplication(
+                "root",
+                StatusControlEffect.Root,
+                durationTicks: 10,
+                protectionTicks: 0);
+
+            int[] expectedDurations = { 7, 5, 3, 3 };
+            for (var i = 0; i < expectedDurations.Length; i++)
+            {
+                world.CommandBuffer.QueueEffect(BattleEffectCommand.ApplyStatus(source, target, root));
+                world.FlushEffectCommands(new EventBuffer<BattleEvent>(), new EventSequence(), new BattleTick(i + 1));
+                Assert.AreEqual(
+                    expectedDurations[i],
+                    world.StatusComponents.Get(target).Statuses[0].DurationRemainingTicks);
+                if (i < expectedDurations.Length - 1)
+                {
+                    StatusInstance current =
+                        world.StatusComponents.Get(target).Statuses[0];
+                    world.StatusComponents.Set(
+                        target,
+                        world.StatusComponents.Get(target).WithStatuses(
+                            new[] { current.WithTiming(1, 1) }));
+                }
+            }
+
+            for (var tick = 5; tick <= 9; tick++)
+            {
+                StatusSystem.Run(world, new EventBuffer<BattleEvent>(), new EventSequence(), new BattleTick(tick));
+            }
+
+            world.CommandBuffer.QueueEffect(BattleEffectCommand.ApplyStatus(source, target, root));
+            world.FlushEffectCommands(new EventBuffer<BattleEvent>(), new EventSequence(), new BattleTick(10));
+            Assert.AreEqual(7, world.StatusComponents.Get(target).Statuses[0].DurationRemainingTicks);
+        }
+
+        [Test]
         public void FlushEffectCommands_ApplyStatusStoresTriggersOnStatusInstance()
         {
             var world = new BattleWorld();
@@ -745,9 +1046,9 @@ namespace Combat.Tests.Core
                 attackDamage: 1);
             world.TryFindEntity(new UnitId(1), out EntityId attacker);
             world.TryFindEntity(new UnitId(2), out EntityId defender);
-            world.IntentComponents.Set(
+            world.UnitOrderComponents.Set(
                 defender,
-                new IntentComponent(BattleIntent.Auto(defender)));
+                TestOrders.Active(BattleUnitOrder.Automatic()));
             world.TargetingBehaviorComponents.Set(
                 defender,
                 new TargetingBehaviorComponent(
@@ -881,6 +1182,50 @@ namespace Combat.Tests.Core
         }
 
         [Test]
+        public void FlushEffectCommands_BarrierAbsorbsBeforeHealthAndExpiresWhenDepleted()
+        {
+            var world = new BattleWorld();
+            SpawnCombatant(world, new UnitId(1), new TeamId(1), BattleVector2.Zero, attackDamage: 1);
+            SpawnCombatant(world, new UnitId(2), new TeamId(2), new BattleVector2(1f, 0f), attackDamage: 1);
+            world.TryFindEntity(new UnitId(1), out EntityId source);
+            world.TryFindEntity(new UnitId(2), out EntityId target);
+            var barrier = new StatusApplicationData(
+                "guard-barrier",
+                StatusPolarity.Buff,
+                durationTicks: 5,
+                tickIntervalTicks: 5,
+                periodicDamage: 0,
+                modifiers: new BattleModifierData[0],
+                triggers: new BattleTriggerData[0],
+                maxStacks: 1,
+                stackPolicy: StatusStackPolicy.AddBarrierAndRefreshDuration,
+                barrierCapacity: 3,
+                barrierMaximumBasisPoints: 10000);
+            world.CommandBuffer.QueueEffect(BattleEffectCommand.ApplyStatus(source, target, barrier));
+            world.FlushEffectCommands(new EventBuffer<BattleEvent>(), new EventSequence(), new BattleTick(1));
+            var events = new EventBuffer<BattleEvent>();
+
+            world.CommandBuffer.QueueEffect(BattleEffectCommand.Damage(
+                source,
+                target,
+                amount: 5,
+                BattleEffectContext.Ability("strike", BattleEffectType.Damage)));
+            world.FlushEffectCommands(events, new EventSequence(), new BattleTick(2));
+
+            EventStream<BattleEvent> stream = events.AsStream();
+            Assert.AreEqual(3, stream.Count);
+            Assert.AreEqual(BattleEventType.DamageAbsorbed, stream[0].Type);
+            Assert.AreEqual(3, stream[0].Amount);
+            Assert.AreEqual("guard-barrier", stream[0].StatusId);
+            Assert.AreEqual(0, stream[0].BarrierRemaining);
+            Assert.AreEqual(BattleEventType.StatusExpired, stream[1].Type);
+            Assert.AreEqual(BattleEventType.DamageApplied, stream[2].Type);
+            Assert.AreEqual(2, stream[2].Amount);
+            Assert.AreEqual(8, world.HealthComponents.Get(target).Current);
+            Assert.AreEqual(0, world.StatusComponents.Get(target).Statuses.Count);
+        }
+
+        [Test]
         public void FlushEffectCommands_AreaEffectDamagesEnemiesInUnitIdOrder()
         {
             var world = new BattleWorld();
@@ -905,6 +1250,36 @@ namespace Combat.Tests.Core
             Assert.AreEqual(8, GetHealth(world, new UnitId(4)));
             Assert.AreEqual(10, GetHealth(world, new UnitId(3)));
             Assert.AreEqual(10, GetHealth(world, new UnitId(5)));
+        }
+
+        [Test]
+        public void FlushEffectCommands_AreaEffectMaxTargetsUsesStableUnitIdOrder()
+        {
+            var world = new BattleWorld();
+            SpawnCombatant(world, new UnitId(1), new TeamId(1), new BattleVector2(-1f, 0f), attackDamage: 1);
+            SpawnCombatant(world, new UnitId(4), new TeamId(2), BattleVector2.Zero, attackDamage: 1);
+            SpawnCombatant(world, new UnitId(2), new TeamId(2), new BattleVector2(0.5f, 0f), attackDamage: 1);
+            world.TryFindEntity(new UnitId(1), out EntityId source);
+            world.TryFindEntity(new UnitId(4), out EntityId center);
+            var area = new AreaEffectData(
+                BattleScalar.FromInt(1),
+                AreaEffectTargetFilter.Enemies,
+                new[] { BattleEffectData.Damage(2) },
+                maxTargets: 1);
+            var events = new EventBuffer<BattleEvent>();
+
+            world.CommandBuffer.QueueEffect(BattleEffectCommand.CreateAreaEffect(
+                source,
+                center,
+                area,
+                BattleEffectContext.Ability("limited-nova", BattleEffectType.AreaEffect)));
+            world.FlushEffectCommands(events, new EventSequence(), new BattleTick(1));
+
+            EventStream<BattleEvent> stream = events.AsStream();
+            Assert.AreEqual(1, stream.Count);
+            Assert.AreEqual(new UnitId(2), stream[0].TargetUnitId);
+            Assert.AreEqual(8, GetHealth(world, new UnitId(2)));
+            Assert.AreEqual(10, GetHealth(world, new UnitId(4)));
         }
 
         [Test]
@@ -1196,6 +1571,116 @@ namespace Combat.Tests.Core
         }
 
         [Test]
+        public void FlushActionCommands_UseLimitedAbilityConsumesUseOnlyWhenActionStarts()
+        {
+            var world = new BattleWorld();
+            var limited = new AbilitySpawnData(
+                "limited-slash",
+                BattleScalar.FromInt(2),
+                cooldownTicks: 3,
+                windupTicks: 0,
+                recoveryTicks: 0,
+                AbilityTargetSelection.CurrentEnemyTarget,
+                TestCombatants.EffectFrameData(
+                    0,
+                    new[] { BattleEffectData.Damage(1) }),
+                maxUsesPerBattle: 1);
+            SpawnCombatant(
+                world,
+                new UnitId(1),
+                new TeamId(1),
+                BattleVector2.Zero,
+                attackDamage: 1,
+                abilities: new[] { limited });
+            SpawnCombatant(
+                world,
+                new UnitId(2),
+                new TeamId(2),
+                new BattleVector2(1f, 0f),
+                attackDamage: 1);
+            Assert.IsTrue(world.TryFindEntity(new UnitId(1), out EntityId source));
+            Assert.IsTrue(world.TryFindEntity(new UnitId(2), out EntityId target));
+
+            world.CommandBuffer.QueueAction(
+                BattleActionCommand.UseAbility(source, target, abilityIndex: 1));
+            world.FlushActionCommands(
+                new EventBuffer<BattleEvent>(),
+                new EventSequence(),
+                new BattleTick(1));
+
+            AbilityState state = world.AbilityComponents.Get(source).Abilities[1];
+            AssertStartedAbilityAction(
+                world,
+                source,
+                abilityIndex: 1,
+                abilityId: "limited-slash",
+                target,
+                new BattleTick(1));
+            Assert.AreEqual(0, state.UsesRemaining);
+            Assert.AreEqual(2, state.CooldownRemainingTicks);
+        }
+
+        [Test]
+        public void FlushActionCommands_RechecksActivationConditionBeforeConsumingUse()
+        {
+            BattleConditionProgram requiresWoundedTarget =
+                BattleConditionCompiler.Compile(
+                    new BattleConditionGroup(
+                        BattleConditionMatchMode.All,
+                        new[]
+                        {
+                            BattleConditionDefinition.Compare(
+                                BattleConditionOperandDefinition.HealthPercent(
+                                    BattleConditionSubject.Target),
+                                BattleConditionComparison.Less,
+                                BattleConditionOperandDefinition
+                                    .LiteralPercentBasisPoints(6000))
+                        }));
+            var world = new BattleWorld();
+            var limitedMend = new AbilitySpawnData(
+                "limited-mend",
+                BattleScalar.FromInt(3),
+                cooldownTicks: 3,
+                windupTicks: 0,
+                recoveryTicks: 0,
+                AbilityTargetSelection.LowestHealthAlly,
+                TestCombatants.EffectFrameData(
+                    0,
+                    new[] { BattleEffectData.Heal(2) }),
+                activationCondition: requiresWoundedTarget,
+                maxUsesPerBattle: 1);
+            SpawnCombatant(
+                world,
+                new UnitId(1),
+                new TeamId(1),
+                BattleVector2.Zero,
+                attackDamage: 1,
+                abilities: new[] { limitedMend });
+            SpawnCombatant(
+                world,
+                new UnitId(2),
+                new TeamId(1),
+                new BattleVector2(1f, 0f),
+                attackDamage: 1);
+            Assert.IsTrue(world.TryFindEntity(new UnitId(1), out EntityId source));
+            Assert.IsTrue(world.TryFindEntity(new UnitId(2), out EntityId target));
+            world.HealthComponents.Set(target, new HealthComponent(current: 5));
+            world.CommandBuffer.QueueAction(
+                BattleActionCommand.UseAbility(source, target, abilityIndex: 1));
+
+            world.HealthComponents.Set(target, new HealthComponent(current: 10));
+            world.FlushActionCommands(
+                new EventBuffer<BattleEvent>(),
+                new EventSequence(),
+                new BattleTick(1));
+
+            AbilityState state = world.AbilityComponents.Get(source).Abilities[1];
+            AssertNoActiveAction(world, source);
+            Assert.AreEqual(1, state.UsesRemaining);
+            Assert.AreEqual(0, state.CooldownRemainingTicks);
+        }
+
+        [Test]
         public void FlushEffectCommands_SpawnProjectileEmitterCreatesEmitterForNextTick()
         {
             var world = new BattleWorld();
@@ -1292,7 +1777,14 @@ namespace Combat.Tests.Core
             Assert.AreEqual(0, events.Count);
         }
 
-        private static void SpawnCombatant(BattleWorld world, UnitId unitId, TeamId teamId, BattleVector2 position, int attackDamage, IReadOnlyList<AbilitySpawnData> abilities = null)
+        private static void SpawnCombatant(
+            BattleWorld world,
+            UnitId unitId,
+            TeamId teamId,
+            BattleVector2 position,
+            int attackDamage,
+            IReadOnlyList<AbilitySpawnData> abilities = null,
+            ControlResistanceData controlResistance = default)
         {
             SpawnCombatant(
                 world,
@@ -1306,10 +1798,18 @@ namespace Combat.Tests.Core
                     cooldownTicks: 3,
                     appliedStatuses: new StatusApplicationData[0],
                     projectileEmitters: new ProjectileEmitterSpawnData[0]),
-                abilities);
+                abilities,
+                controlResistance);
         }
 
-        private static void SpawnCombatant(BattleWorld world, UnitId unitId, TeamId teamId, BattleVector2 position, AbilitySpawnData basicAbility, IReadOnlyList<AbilitySpawnData> abilities = null)
+        private static void SpawnCombatant(
+            BattleWorld world,
+            UnitId unitId,
+            TeamId teamId,
+            BattleVector2 position,
+            AbilitySpawnData basicAbility,
+            IReadOnlyList<AbilitySpawnData> abilities = null,
+            ControlResistanceData controlResistance = default)
         {
             var events = new EventBuffer<BattleEvent>();
             var sequence = new EventSequence();
@@ -1324,8 +1824,55 @@ namespace Combat.Tests.Core
                     radius: BattleScalar.FromFloat(0.25f),
                     moveSpeed: BattleScalar.Zero,
                     basicAbility: basicAbility,
-                    abilities: abilities ?? new AbilitySpawnData[0])));
+                    abilities: abilities ?? new AbilitySpawnData[0],
+                    brain: BrainSpawnData.None,
+                    targetingBehavior: TargetingBehaviorSpawnData.Unrestricted,
+                    controlResistance: controlResistance)));
             world.FlushSpawnCombatantCommands(events, sequence, new BattleTick(0));
+        }
+
+        private static StatusApplicationData CreateSlowApplication(
+            int durationTicks,
+            int potency,
+            float percent)
+        {
+            return new StatusApplicationData(
+                "slow",
+                StatusPolarity.Debuff,
+                durationTicks,
+                tickIntervalTicks: durationTicks,
+                periodicDamage: 0,
+                modifiers: new[]
+                {
+                    BattleModifierData.Stat(
+                        BattleStatId.MoveSpeed,
+                        BattleModifierOperation.PercentAdd,
+                        BattleScalar.FromFloat(percent))
+                },
+                triggers: new BattleTriggerData[0],
+                maxStacks: 1,
+                stackPolicy: StatusStackPolicy.KeepStrongerAndRefreshDuration,
+                potency: BattleScalar.FromInt(potency));
+        }
+
+        private static StatusApplicationData CreateControlledApplication(
+            string id,
+            StatusControlEffect controlEffect,
+            int durationTicks = 3,
+            int protectionTicks = 2)
+        {
+            return new StatusApplicationData(
+                id,
+                StatusPolarity.Debuff,
+                durationTicks,
+                tickIntervalTicks: durationTicks,
+                periodicDamage: 0,
+                modifiers: new BattleModifierData[0],
+                triggers: new BattleTriggerData[0],
+                maxStacks: 1,
+                stackPolicy: StatusStackPolicy.RefreshDuration,
+                controlEffect: controlEffect,
+                controlProtectionTicks: protectionTicks);
         }
 
         private static int GetHealth(BattleWorld world, UnitId unitId)

@@ -51,7 +51,11 @@ namespace Combat.Core.Battle
                 effects[effectIndex] = CreateEffectData(areaEffect.Effects[effectIndex]);
             }
 
-            return new AreaEffectData(areaEffect.Radius, areaEffect.TargetFilter, effects);
+            return new AreaEffectData(
+                areaEffect.Radius,
+                areaEffect.TargetFilter,
+                effects,
+                areaEffect.MaxTargets);
         }
     }
 }

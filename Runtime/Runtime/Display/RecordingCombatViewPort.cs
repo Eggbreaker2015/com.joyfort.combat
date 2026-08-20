@@ -52,6 +52,11 @@ namespace Combat.Runtime.Display
             _commands.Add(VisualCommand.PlayHit(snapshot));
         }
 
+        public void PlayBarrier(BarrierViewSnapshot snapshot)
+        {
+            _commands.Add(VisualCommand.PlayBarrier(snapshot));
+        }
+
         public void PlayHeal(HealingViewSnapshot snapshot)
         {
             _commands.Add(VisualCommand.PlayHeal(snapshot));

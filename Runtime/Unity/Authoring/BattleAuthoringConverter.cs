@@ -36,6 +36,18 @@ namespace Combat.Unity.Authoring
             return ConvertSecondsToTicks(seconds, ticksPerSecond, propertyName, allowZero: false);
         }
 
+        public static int ConvertNonNegativeSecondsToTicks(
+            float seconds,
+            int ticksPerSecond,
+            string propertyName)
+        {
+            return ConvertSecondsToTicks(
+                seconds,
+                ticksPerSecond,
+                propertyName,
+                allowZero: true);
+        }
+
         public static AbilityDefinition BuildAbilityDefinition(AbilityConfigAsset ability)
         {
             return new ConversionContext(DefaultTicksPerSecond).BuildAbilityDefinition(ability);
@@ -175,10 +187,16 @@ namespace Combat.Unity.Authoring
                         throw new ArgumentException($"Battle scenario '{scenarioName}' initial spawn {i} is missing a combatant reference.", nameof(scenario));
                     }
 
-                    spawns[i] = new InitialCombatantSpawn(
+                    CombatantDefinition definition = BuildCombatantDefinition(source.Combatant);
+                    spawns[i] = InitialCombatantSpawn.WithCurrentHealth(
                         new TeamId(source.TeamId),
-                        BuildCombatantDefinition(source.Combatant),
-                        ToBattleVector2(source.Position));
+                        definition,
+                        ToBattleVector2(source.Position),
+                        source.CurrentHealth,
+                        ConvertNonNegativeSecondsToTicks(
+                            source.InitialSkillCooldownSeconds,
+                            _ticksPerSecond,
+                            $"initialSpawns[{i}].initialSkillCooldownSeconds"));
                 }
 
                 try
@@ -237,7 +255,8 @@ namespace Combat.Unity.Authoring
                         basicAbility,
                         abilities,
                         aiDefinition: null,
-                        targetingBehavior: targetingBehavior);
+                        targetingBehavior: targetingBehavior,
+                        controlResistance: BuildControlResistance(combatant));
                     _combatants.Add(combatant, definition);
                     return definition;
                 }
@@ -266,6 +285,29 @@ namespace Combat.Unity.Authoring
                         "rejectedTargetCooldownSeconds"));
             }
 
+            private ControlResistanceDefinition BuildControlResistance(
+                CombatantConfigAsset combatant)
+            {
+                if (!combatant.ControlResistanceEnabled)
+                {
+                    return ControlResistanceDefinition.Unmodified;
+                }
+
+                return new ControlResistanceDefinition(
+                    PercentToBasisPoints(
+                        combatant.InitialControlDurationPercent,
+                        "initialControlDurationPercent"),
+                    PercentToBasisPoints(
+                        combatant.ControlResistancePerApplicationPercent,
+                        "controlResistancePerApplicationPercent"),
+                    PercentToBasisPoints(
+                        combatant.MinimumControlDurationPercent,
+                        "minimumControlDurationPercent"),
+                    PositiveSecondsToTicks(
+                        combatant.ControlResistanceWindowSeconds,
+                        "controlResistanceWindowSeconds"));
+            }
+
             public AbilityDefinition BuildAbilityDefinition(AbilityConfigAsset ability)
             {
                 if (ability == null)
@@ -280,6 +322,9 @@ namespace Combat.Unity.Authoring
 
                 string abilityId = AbilityLabel(ability);
                 AbilityEffectFrameDefinition[] effectFrames = BuildAbilityEffectFrames(ability, abilityId);
+                BattleConditionDefinition[] activationConditions = BuildConditions(
+                    ability.ActivationConditions,
+                    $"Ability '{abilityId}' activation");
 
                 try
                 {
@@ -291,7 +336,13 @@ namespace Combat.Unity.Authoring
                         CooldownSecondsToTicks(ability.RecoverySeconds, "recoverySeconds"),
                         ability.TargetSelection,
                         effectFrames,
-                        ability.ActionLocks);
+                        ability.ActionLocks,
+                        BattleConditionCompiler.Compile(
+                            new BattleConditionGroup(
+                                ability.ActivationConditionMatchMode,
+                                activationConditions)),
+                        ability.MaxUsesPerBattle,
+                        ability.LineOfSightMode);
                     _abilities.Add(ability, definition);
                     return definition;
                 }
@@ -333,7 +384,19 @@ namespace Combat.Unity.Authoring
                         modifiers,
                         triggers,
                         status.MaxStacks,
-                        status.StackPolicy);
+                        status.StackPolicy,
+                        status.BarrierCapacity,
+                        status.TargetingOverride,
+                        status.TargetingPriority,
+                        PercentToBasisPoints(
+                            status.BarrierMaximumPercent,
+                            "barrierMaximumPercent"),
+                        BattleScalar.FromFloat(status.Potency),
+                        status.ControlEffect,
+                        SecondsToTicks(
+                            status.ControlProtectionSeconds,
+                            "controlProtectionSeconds",
+                            allowZero: true));
                     _statuses.Add(status, definition);
                     return definition;
                 }
@@ -543,6 +606,34 @@ namespace Combat.Unity.Authoring
                 return conditions;
             }
 
+            private BattleConditionDefinition[] BuildConditions(
+                IReadOnlyList<BattleConditionConfig> source,
+                string label)
+            {
+                if (source == null)
+                {
+                    throw new ArgumentException($"{label} condition list is required.", nameof(source));
+                }
+
+                var conditions = new BattleConditionDefinition[source.Count];
+                for (var i = 0; i < source.Count; i++)
+                {
+                    try
+                    {
+                        conditions[i] = BuildStatusTriggerCondition(source[i]);
+                    }
+                    catch (ArgumentException exception)
+                    {
+                        throw new ArgumentException(
+                            $"{label} condition {i} is invalid: {exception.Message}",
+                            nameof(source),
+                            exception);
+                    }
+                }
+
+                return conditions;
+            }
+
             private BattleConditionDefinition BuildStatusTriggerCondition(BattleConditionConfig condition)
             {
                 return BattleConditionDefinition.Compare(
@@ -597,13 +688,27 @@ namespace Combat.Unity.Authoring
                     throw new ArgumentException("Projectile emitter is missing a projectile reference.", nameof(emitter));
                 }
 
+                ProjectilePattern pattern = BuildProjectilePattern(emitter.Pattern);
+                ProjectilePayload payload = BuildProjectilePayload(
+                    emitter.Projectile,
+                    scope);
+                if (payload.Category == ProjectileCategory.LockedTarget
+                    && (pattern.Type != ProjectilePatternType.Single
+                        || pattern.DirectionMode !=
+                            ProjectileDirectionMode.TargetDirection))
+                {
+                    throw new ArgumentException(
+                        "Locked-target projectile emitters require a single target-direction pattern.",
+                        nameof(emitter));
+                }
+
                 return new ProjectileEmitterSpawnData(
                     ValidateProjectileEmitterAnchorMode(emitter.AnchorMode, "anchorMode"),
                     ToBattleVector2(emitter.AnchorOffset),
                     PositiveSecondsToTicks(emitter.DurationSeconds, "durationSeconds"),
                     PositiveSecondsToTicks(emitter.FireIntervalSeconds, "fireIntervalSeconds"),
-                    BuildProjectilePattern(emitter.Pattern),
-                    BuildProjectilePayload(emitter.Projectile, scope));
+                    pattern,
+                    payload);
             }
 
             private static ProjectileEmitterAnchorMode ValidateProjectileEmitterAnchorMode(ProjectileEmitterAnchorMode anchorMode, string propertyName)
@@ -715,7 +820,28 @@ namespace Combat.Unity.Authoring
                     BuildBattleEffects(
                         projectile.ImpactEffects,
                         "Projectile impact effect",
-                        BattleEffectAuthoringRules.ProjectileImpactScopeForParent(scope)));
+                        BattleEffectAuthoringRules.ProjectileImpactScopeForParent(scope)),
+                    ValidateProjectileCategory(
+                        projectile.Category,
+                        "projectile.category"),
+                    projectile.WallInteraction);
+            }
+
+            private static ProjectileCategory ValidateProjectileCategory(
+                ProjectileCategory category,
+                string propertyName)
+            {
+                switch (category)
+                {
+                    case ProjectileCategory.WorldTrajectory:
+                    case ProjectileCategory.LockedTarget:
+                        return category;
+                    default:
+                        throw new ArgumentOutOfRangeException(
+                            propertyName,
+                            category,
+                            $"Unsupported ProjectileCategory '{category}'.");
+                }
             }
 
             private static ProjectileBehavior ValidateProjectileBehavior(ProjectileBehavior behavior, string propertyName)
@@ -862,7 +988,8 @@ namespace Combat.Unity.Authoring
                     return new AreaEffectDefinition(
                         BattleScalar.FromFloat(areaEffect.Radius),
                         areaEffect.TargetFilter,
-                        BuildBattleEffects(areaEffect.Effects, $"AreaEffect '{areaEffectLabel}' child effect", BattleEffectAuthoringScope.AreaChild));
+                        BuildBattleEffects(areaEffect.Effects, $"AreaEffect '{areaEffectLabel}' child effect", BattleEffectAuthoringScope.AreaChild),
+                        areaEffect.MaxTargets);
                 }
                 finally
                 {

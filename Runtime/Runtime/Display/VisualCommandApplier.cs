@@ -46,6 +46,10 @@ namespace Combat.Runtime.Display
                 case VisualCommandType.PlayHit:
                     viewPort.PlayHit(command.GetPayload<DamageViewSnapshot>());
                     break;
+                case VisualCommandType.PlayBarrier:
+                    viewPort.PlayBarrier(
+                        command.GetPayload<BarrierViewSnapshot>());
+                    break;
                 case VisualCommandType.PlayHeal:
                     viewPort.PlayHeal(command.GetPayload<HealingViewSnapshot>());
                     break;

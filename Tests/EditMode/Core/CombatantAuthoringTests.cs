@@ -388,6 +388,52 @@ namespace Combat.Tests.Core
         }
 
         [Test]
+        public void AbilityDefinition_StoresActivationConditionAndUseLimit()
+        {
+            BattleConditionProgram condition = BattleConditionCompiler.Compile(
+                new BattleConditionGroup(
+                    BattleConditionMatchMode.All,
+                    new[]
+                    {
+                        BattleConditionDefinition.Compare(
+                            BattleConditionOperandDefinition.HealthPercent(BattleConditionSubject.Target),
+                            BattleConditionComparison.Less,
+                            BattleConditionOperandDefinition.LiteralPercentBasisPoints(6000))
+                    }));
+            var ability = new AbilityDefinition(
+                "mend",
+                BattleScalar.FromInt(5),
+                cooldownTicks: 3,
+                windupTicks: 0,
+                recoveryTicks: 0,
+                AbilityTargetSelection.LowestHealthAlly,
+                TestCombatants.EffectFrames(0, new[] { BattleEffectDefinition.Heal(4) }),
+                activationCondition: condition,
+                maxUsesPerBattle: 3);
+
+            Assert.AreSame(condition, ability.ActivationCondition);
+            Assert.AreEqual(3, ability.MaxUsesPerBattle);
+            Assert.IsTrue(ability.HasUseLimit);
+        }
+
+        [Test]
+        public void AbilityDefinition_ZeroUseLimitMeansUnlimited()
+        {
+            var ability = new AbilityDefinition(
+                "slash",
+                BattleScalar.FromInt(2),
+                cooldownTicks: 1,
+                windupTicks: 0,
+                recoveryTicks: 0,
+                AbilityTargetSelection.CurrentEnemyTarget,
+                TestCombatants.EffectFrames(0, new[] { BattleEffectDefinition.Damage(1) }));
+
+            Assert.AreSame(BattleConditionProgram.AlwaysTrue, ability.ActivationCondition);
+            Assert.AreEqual(0, ability.MaxUsesPerBattle);
+            Assert.IsFalse(ability.HasUseLimit);
+        }
+
+        [Test]
         public void AbilityDefinition_RejectsInvalidAppliedStatuses()
         {
             Assert.Throws<ArgumentNullException>(() => new AbilityDefinition(
@@ -489,7 +535,7 @@ namespace Combat.Tests.Core
         [Test]
         public void InitialCombatantSpawn_RejectsNullDefinition()
         {
-            Assert.Throws<ArgumentNullException>(() => new InitialCombatantSpawn(
+            Assert.Throws<ArgumentNullException>(() => InitialCombatantSpawn.AtFullHealth(
                 new TeamId(1),
                 null,
                 new BattleVector2(0f, 0f)));
@@ -500,11 +546,50 @@ namespace Combat.Tests.Core
         {
             var definition = TestCombatants.Create();
 
-            var spawn = new InitialCombatantSpawn(new TeamId(1), definition, new BattleVector2(2f, 3f));
+            InitialCombatantSpawn spawn = InitialCombatantSpawn.WithCurrentHealth(
+                new TeamId(1),
+                definition,
+                new BattleVector2(2f, 3f),
+                currentHealth: 4,
+                initialSkillCooldownTicks: 3);
 
             Assert.AreEqual(new TeamId(1), spawn.TeamId);
             Assert.AreSame(definition, spawn.Definition);
             Assert.AreEqual(new BattleVector2(2f, 3f), spawn.Position);
+            Assert.AreEqual(4, spawn.CurrentHealth);
+            Assert.AreEqual(3, spawn.InitialSkillCooldownTicks);
+        }
+
+        [Test]
+        public void InitialCombatantSpawn_RequiresExplicitValidHealthPolicy()
+        {
+            CombatantDefinition definition = TestCombatants.Create(maxHealth: 10);
+
+            InitialCombatantSpawn full = InitialCombatantSpawn.AtFullHealth(
+                new TeamId(1),
+                definition,
+                BattleVector2.Zero);
+
+            Assert.AreEqual(10, full.CurrentHealth);
+            Assert.Throws<ArgumentOutOfRangeException>(() =>
+                InitialCombatantSpawn.WithCurrentHealth(
+                    new TeamId(1),
+                    definition,
+                    BattleVector2.Zero,
+                    currentHealth: 0));
+            Assert.Throws<ArgumentOutOfRangeException>(() =>
+                InitialCombatantSpawn.WithCurrentHealth(
+                    new TeamId(1),
+                    definition,
+                    BattleVector2.Zero,
+                    currentHealth: 11));
+            Assert.Throws<ArgumentOutOfRangeException>(() =>
+                InitialCombatantSpawn.AtFullHealth(
+                    new TeamId(1),
+                    definition,
+                    BattleVector2.Zero,
+                    initialSkillCooldownTicks: -1));
+            Assert.That(typeof(InitialCombatantSpawn).GetConstructors(), Is.Empty);
         }
 
         [Test]

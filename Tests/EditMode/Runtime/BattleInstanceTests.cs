@@ -21,6 +21,23 @@ namespace Combat.Tests.Runtime
         }
 
         [Test]
+        public void PublicSurface_HidesCoreSimulationBehindReadOnlyBattleState()
+        {
+            Assert.That(typeof(BattleInstance).GetProperty("Simulation"), Is.Null);
+            Assert.That(
+                typeof(BattleInstance)
+                    .GetProperties(BindingFlags.Instance | BindingFlags.Public)
+                    .Any(property => property.PropertyType == typeof(BattleSimulation)),
+                Is.False);
+            Assert.That(typeof(IBattleRuntimeSnapshotSource).IsAssignableFrom(typeof(BattleInstance)), Is.True);
+
+            AssertReadOnlyProperty(nameof(BattleInstance.CurrentTick), typeof(BattleTick));
+            AssertReadOnlyProperty(nameof(BattleInstance.SecondsPerTick), typeof(float));
+            AssertReadOnlyProperty(nameof(BattleInstance.MaxTicks), typeof(int));
+            AssertReadOnlyProperty(nameof(BattleInstance.IsFinished), typeof(bool));
+        }
+
+        [Test]
         public void PresentationComposition_CommitsInitialDiagnosticsOnceAfterCallerConsumesFacts()
         {
             var sink = new CapturingCombatLogSink();
@@ -69,7 +86,7 @@ namespace Combat.Tests.Runtime
             var battle = new BattleInstance(TestConfig(), null);
 
             Assert.DoesNotThrow(() => battle.TickOnce(BattleInputFrame.Empty));
-            Assert.AreEqual(new BattleTick(1), battle.Simulation.CurrentTick);
+            Assert.AreEqual(new BattleTick(1), battle.CurrentTick);
         }
 
         [Test]
@@ -79,15 +96,23 @@ namespace Combat.Tests.Runtime
 
             BattleStepOutput output = battle.TickOnce(BattleInputFrame.Empty);
 
-            Assert.AreEqual(1, battle.Simulation.CurrentTick.Value);
-            Assert.AreEqual(battle.Simulation.CurrentTick, output.Tick);
-            Assert.AreEqual(battle.Simulation.Events.Count, output.Events.Count);
-            for (var i = 0; i < output.Events.Count; i++)
-            {
-                Assert.AreEqual(battle.Simulation.Events[i], output.Events[i]);
-            }
-
+            Assert.AreEqual(1, battle.CurrentTick.Value);
+            Assert.AreEqual(battle.CurrentTick, output.Tick);
             Assert.AreEqual(battle.Result, output.Result);
+        }
+
+        [Test]
+        public void RuntimeState_ExposesUnitSnapshotsWithoutLeakingSimulation()
+        {
+            var battle = new BattleInstance(TestConfig());
+
+            bool found = battle.TryGetUnitRuntimeSnapshot(
+                new UnitId(1),
+                out UnitRuntimeSnapshot snapshot);
+
+            Assert.That(found, Is.True);
+            Assert.That(snapshot.Tick, Is.EqualTo(battle.CurrentTick));
+            Assert.That(snapshot.UnitId, Is.EqualTo(new UnitId(1)));
         }
 
         [Test]
@@ -121,7 +146,7 @@ namespace Combat.Tests.Runtime
                 out BattleStepOutput output);
 
             Assert.IsFalse(applied);
-            Assert.AreEqual(battle.Simulation.CurrentTick, output.Tick);
+            Assert.AreEqual(battle.CurrentTick, output.Tick);
             Assert.AreEqual(0, output.Events.Count);
             Assert.AreEqual(battle.Result, output.Result);
         }
@@ -193,7 +218,7 @@ namespace Combat.Tests.Runtime
 
             Assert.Throws<InvalidOperationException>(() =>
                 battle.TickOnce(BattleInputFrame.Empty));
-            Assert.IsTrue(battle.Simulation.IsFinished);
+            Assert.IsTrue(battle.IsFinished);
             Assert.IsTrue(battle.Result.IsFinished);
             Assert.AreEqual(new TeamId(1), battle.Result.WinningTeamId);
         }
@@ -267,9 +292,27 @@ namespace Combat.Tests.Runtime
                 attackCooldownTicks: 2);
             return new BattleConfig(10, 100, new[]
             {
-                new InitialCombatantSpawn(new TeamId(1), attacker, BattleVector2.Zero),
-                new InitialCombatantSpawn(new TeamId(2), defender, new BattleVector2(1f, 0f))
+                InitialCombatantSpawn.AtFullHealth(new TeamId(1), attacker, BattleVector2.Zero),
+                InitialCombatantSpawn.AtFullHealth(new TeamId(2), defender, new BattleVector2(1f, 0f))
             });
+        }
+
+        private static void AssertReadOnlyProperty(
+            string propertyName,
+            Type expectedType)
+        {
+            PropertyInfo property = typeof(BattleInstance).GetProperty(
+                propertyName,
+                BindingFlags.Instance | BindingFlags.Public);
+            Assert.That(
+                property,
+                Is.Not.Null,
+                $"BattleInstance must expose {propertyName} without leaking BattleSimulation.");
+            Assert.That(property.PropertyType, Is.EqualTo(expectedType));
+            Assert.That(
+                property.SetMethod,
+                Is.Null,
+                $"BattleInstance.{propertyName} must remain read-only.");
         }
 
         private static BattleConfig SingleUnitConfig()
@@ -283,7 +326,7 @@ namespace Combat.Tests.Runtime
                 attackCooldownTicks: 2);
             return new BattleConfig(10, 100, new[]
             {
-                new InitialCombatantSpawn(new TeamId(1), unit, BattleVector2.Zero)
+                InitialCombatantSpawn.AtFullHealth(new TeamId(1), unit, BattleVector2.Zero)
             });
         }
 

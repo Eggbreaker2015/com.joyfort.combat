@@ -24,11 +24,11 @@ namespace Combat.Tests.Runtime
             var sink = new RecordingVisualCommandSink();
             var bridge = new BattlePresentationBridge(sink);
             var battle = new BattleInstance(TestConfig());
-            BattleTick before = battle.Simulation.CurrentTick;
+            BattleTick before = battle.CurrentTick;
 
             bridge.Consume(battle.InitialOutput.Events);
 
-            Assert.AreEqual(before, battle.Simulation.CurrentTick);
+            Assert.AreEqual(before, battle.CurrentTick);
             Assert.AreEqual(2, sink.Commands.Count);
             Assert.AreEqual(VisualCommandType.CreateUnit, sink.Commands[0].Type);
             Assert.AreEqual(new UnitId(1), sink.Commands[0].UnitId);
@@ -131,8 +131,8 @@ namespace Combat.Tests.Runtime
                 attackCooldownTicks: 2);
             return new BattleConfig(10, 100, new[]
             {
-                new InitialCombatantSpawn(new TeamId(1), attacker, BattleVector2.Zero),
-                new InitialCombatantSpawn(new TeamId(2), defender, new BattleVector2(1f, 0f))
+                InitialCombatantSpawn.AtFullHealth(new TeamId(1), attacker, BattleVector2.Zero),
+                InitialCombatantSpawn.AtFullHealth(new TeamId(2), defender, new BattleVector2(1f, 0f))
             });
         }
 

@@ -15,8 +15,8 @@ namespace Combat.Tests.Core
                 maxTicks: 100,
                 initialSpawns: new[]
                 {
-                    new InitialCombatantSpawn(new TeamId(1), attacker, new BattleVector2(0f, 0f)),
-                    new InitialCombatantSpawn(new TeamId(2), defender, new BattleVector2(1f, 0f))
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(1), attacker, new BattleVector2(0f, 0f)),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(2), defender, new BattleVector2(1f, 0f))
                 }));
 
             simulation.Step(BattleInputFrame.Empty);

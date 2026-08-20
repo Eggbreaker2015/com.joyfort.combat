@@ -3,13 +3,23 @@ namespace Combat.Core.Battle
     internal readonly struct UnitComponent
     {
         public UnitComponent(UnitId unitId, string definitionId)
+            : this(unitId, definitionId, default)
+        {
+        }
+
+        public UnitComponent(
+            UnitId unitId,
+            string definitionId,
+            ControlResistanceData controlResistance)
         {
             UnitId = unitId;
             DefinitionId = definitionId;
+            ControlResistance = controlResistance;
         }
 
         public UnitId UnitId { get; }
         public string DefinitionId { get; }
+        public ControlResistanceData ControlResistance { get; }
     }
 
     internal readonly struct TeamComponent

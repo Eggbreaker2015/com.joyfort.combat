@@ -7,6 +7,10 @@ namespace Combat.Unity.Authoring
     [CreateAssetMenu(menuName = "Combat/Projectile Config", fileName = "ProjectileConfig")]
     public sealed class ProjectileConfigAsset : ScriptableObject
     {
+        [SerializeField] private ProjectileCategory _category =
+            ProjectileCategory.WorldTrajectory;
+        [SerializeField] private ProjectileWallInteraction _wallInteraction =
+            ProjectileWallInteraction.Blocked;
         [SerializeField] private ProjectileBehavior _behavior = ProjectileBehavior.Linear;
         [SerializeField] private ProjectileHitPolicyMode _hitPolicyMode =
             ProjectileHitPolicyMode.DestroyOnFirstHit;
@@ -18,6 +22,8 @@ namespace Combat.Unity.Authoring
         [SerializeField] private BattleEffectConfig[] _impactEffects =
             Array.Empty<BattleEffectConfig>();
 
+        public ProjectileCategory Category => _category;
+        public ProjectileWallInteraction WallInteraction => _wallInteraction;
         public ProjectileBehavior Behavior => _behavior;
         public ProjectileHitPolicyMode HitPolicyMode => _hitPolicyMode;
         public int MaxHitCount => _maxHitCount;

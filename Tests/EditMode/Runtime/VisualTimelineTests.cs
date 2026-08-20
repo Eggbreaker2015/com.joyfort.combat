@@ -629,6 +629,10 @@ namespace Combat.Tests.Runtime
             {
             }
 
+            public virtual void PlayBarrier(BarrierViewSnapshot snapshot)
+            {
+            }
+
             public virtual void PlayHeal(HealingViewSnapshot snapshot)
             {
             }

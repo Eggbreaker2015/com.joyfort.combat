@@ -187,7 +187,11 @@ namespace Combat.Tests.Unity
                 statuses: new[]
                 {
                     new StatusRuntimeSnapshot("burn", StatusPolarity.Debuff, true, new UnitId(2), 4, 1, 1, 2, 0, 0, stackCount: 2, maxStacks: 5)
-                });
+                },
+                unitOrder: new UnitOrderSnapshot(
+                    1,
+                    BattleUnitOrder.Automatic(),
+                    UnitOrderLifecycleState.Active));
         }
 
         private sealed class FixedSnapshotSource : IBattleRuntimeSnapshotSource

@@ -18,7 +18,11 @@ namespace Combat.Core.Battle
             int recoveryTicks,
             AbilityTargetSelection targetSelection,
             IReadOnlyList<AbilityEffectFrameData> effectFrames,
-            BattleActionLocks actionLocks = AbilityDefinition.DefaultActionLocks)
+            BattleActionLocks actionLocks = AbilityDefinition.DefaultActionLocks,
+            BattleConditionProgram activationCondition = null,
+            int maxUsesPerBattle = 0,
+            int? usesRemaining = null,
+            AbilityLineOfSightMode lineOfSightMode = AbilityLineOfSightMode.Required)
         {
             Id = string.IsNullOrWhiteSpace(id) ? throw new ArgumentException("Ability id is required.", nameof(id)) : id;
             Range = range >= BattleScalar.Zero ? range : throw new ArgumentOutOfRangeException(nameof(range));
@@ -27,7 +31,13 @@ namespace Combat.Core.Battle
             WindupTicks = windupTicks >= 0 ? windupTicks : throw new ArgumentOutOfRangeException(nameof(windupTicks));
             RecoveryTicks = recoveryTicks >= 0 ? recoveryTicks : throw new ArgumentOutOfRangeException(nameof(recoveryTicks));
             TargetSelection = AbilityDefinition.ValidateTargetSelection(targetSelection);
+            LineOfSightMode = AbilityDefinition.ValidateLineOfSightMode(lineOfSightMode);
             ActionLocks = AbilityDefinition.ValidateActionLocks(actionLocks);
+            ActivationCondition = activationCondition ?? BattleConditionProgram.AlwaysTrue;
+            MaxUsesPerBattle = maxUsesPerBattle >= 0
+                ? maxUsesPerBattle
+                : throw new ArgumentOutOfRangeException(nameof(maxUsesPerBattle));
+            UsesRemaining = ValidateUsesRemaining(MaxUsesPerBattle, usesRemaining ?? MaxUsesPerBattle);
             _effectFrames = CopyEffectFrames(effectFrames);
             _readOnlyEffectFrames = new ReadOnlyCollection<AbilityEffectFrameData>(_effectFrames);
         }
@@ -41,6 +51,10 @@ namespace Combat.Core.Battle
             int recoveryTicks,
             AbilityTargetSelection targetSelection,
             BattleActionLocks actionLocks,
+            BattleConditionProgram activationCondition,
+            int maxUsesPerBattle,
+            int usesRemaining,
+            AbilityLineOfSightMode lineOfSightMode,
             AbilityEffectFrameData[] effectFrames,
             ReadOnlyCollection<AbilityEffectFrameData> readOnlyEffectFrames)
         {
@@ -51,7 +65,11 @@ namespace Combat.Core.Battle
             WindupTicks = windupTicks;
             RecoveryTicks = recoveryTicks;
             TargetSelection = targetSelection;
+            LineOfSightMode = lineOfSightMode;
             ActionLocks = actionLocks;
+            ActivationCondition = activationCondition ?? BattleConditionProgram.AlwaysTrue;
+            MaxUsesPerBattle = maxUsesPerBattle;
+            UsesRemaining = usesRemaining;
             _effectFrames = effectFrames ?? throw new ArgumentNullException(nameof(effectFrames));
             _readOnlyEffectFrames = readOnlyEffectFrames ?? new ReadOnlyCollection<AbilityEffectFrameData>(_effectFrames);
         }
@@ -63,7 +81,13 @@ namespace Combat.Core.Battle
         public int WindupTicks { get; }
         public int RecoveryTicks { get; }
         public AbilityTargetSelection TargetSelection { get; }
+        public AbilityLineOfSightMode LineOfSightMode { get; }
         public BattleActionLocks ActionLocks { get; }
+        public BattleConditionProgram ActivationCondition { get; }
+        public int MaxUsesPerBattle { get; }
+        public int UsesRemaining { get; }
+        public bool HasUseLimit => MaxUsesPerBattle > 0;
+        public bool HasUsesRemaining => !HasUseLimit || UsesRemaining > 0;
         public IReadOnlyList<AbilityEffectFrameData> EffectFrames => _readOnlyEffectFrames ?? EmptyEffectFrames;
 
         private static readonly ReadOnlyCollection<AbilityEffectFrameData> EmptyEffectFrames = new ReadOnlyCollection<AbilityEffectFrameData>(Array.Empty<AbilityEffectFrameData>());
@@ -75,7 +99,51 @@ namespace Combat.Core.Battle
                 throw new ArgumentOutOfRangeException(nameof(value));
             }
 
-            return new AbilityState(Id, Range, CooldownTicks, value, WindupTicks, RecoveryTicks, TargetSelection, ActionLocks, _effectFrames, _readOnlyEffectFrames);
+            return new AbilityState(
+                Id,
+                Range,
+                CooldownTicks,
+                value,
+                WindupTicks,
+                RecoveryTicks,
+                TargetSelection,
+                ActionLocks,
+                ActivationCondition,
+                MaxUsesPerBattle,
+                UsesRemaining,
+                LineOfSightMode,
+                _effectFrames,
+                _readOnlyEffectFrames);
+        }
+
+        public AbilityState WithUsesRemaining(int value)
+        {
+            int validated = ValidateUsesRemaining(MaxUsesPerBattle, value);
+            return new AbilityState(
+                Id,
+                Range,
+                CooldownTicks,
+                CooldownRemainingTicks,
+                WindupTicks,
+                RecoveryTicks,
+                TargetSelection,
+                ActionLocks,
+                ActivationCondition,
+                MaxUsesPerBattle,
+                validated,
+                LineOfSightMode,
+                _effectFrames,
+                _readOnlyEffectFrames);
+        }
+
+        private static int ValidateUsesRemaining(int maxUsesPerBattle, int usesRemaining)
+        {
+            if (usesRemaining < 0 || (maxUsesPerBattle > 0 && usesRemaining > maxUsesPerBattle))
+            {
+                throw new ArgumentOutOfRangeException(nameof(usesRemaining));
+            }
+
+            return usesRemaining;
         }
 
         private static AbilityEffectFrameData[] CopyEffectFrames(IReadOnlyList<AbilityEffectFrameData> frames)
@@ -117,7 +185,11 @@ namespace Combat.Core.Battle
                     ability.RecoveryTicks,
                     ability.TargetSelection,
                     ability.EffectFrames,
-                    ability.ActionLocks);
+                    ability.ActionLocks,
+                    ability.ActivationCondition,
+                    ability.MaxUsesPerBattle,
+                    ability.UsesRemaining,
+                    ability.LineOfSightMode);
             }
 
             _readOnlyAbilities = new ReadOnlyCollection<AbilityState>(_abilities);
@@ -148,6 +220,24 @@ namespace Combat.Core.Battle
             }
 
             copy[abilityIndex] = copy[abilityIndex].WithCooldownRemainingTicks(cooldownRemainingTicks);
+            return new AbilityComponent(copy, null);
+        }
+
+        public AbilityComponent WithAbilityUsesRemaining(int abilityIndex, int usesRemaining)
+        {
+            IReadOnlyList<AbilityState> abilities = Abilities;
+            if (abilityIndex < 0 || abilityIndex >= abilities.Count)
+            {
+                throw new ArgumentOutOfRangeException(nameof(abilityIndex));
+            }
+
+            var copy = new AbilityState[abilities.Count];
+            for (var i = 0; i < abilities.Count; i++)
+            {
+                copy[i] = abilities[i];
+            }
+
+            copy[abilityIndex] = copy[abilityIndex].WithUsesRemaining(usesRemaining);
             return new AbilityComponent(copy, null);
         }
 

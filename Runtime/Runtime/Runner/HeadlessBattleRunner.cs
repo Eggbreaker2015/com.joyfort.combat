@@ -17,9 +17,9 @@ namespace Combat.Runtime.Runner
                 throw new ArgumentOutOfRangeException(nameof(maxTicks));
             }
 
-            while (!instance.Simulation.IsFinished
-                && instance.Simulation.CurrentTick.Value < maxTicks
-                && instance.Simulation.CurrentTick.Value < instance.Simulation.MaxTicks)
+            while (!instance.IsFinished
+                && instance.CurrentTick.Value < maxTicks
+                && instance.CurrentTick.Value < instance.MaxTicks)
             {
                 instance.TickOnce(BattleInputFrame.Empty);
             }

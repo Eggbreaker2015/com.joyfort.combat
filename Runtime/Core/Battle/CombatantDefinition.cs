@@ -4,6 +4,61 @@ using System.Collections.ObjectModel;
 
 namespace Combat.Core.Battle
 {
+    public sealed class ControlResistanceDefinition
+    {
+        public ControlResistanceDefinition(
+            int initialDurationBasisPoints,
+            int resistancePerApplicationBasisPoints,
+            int minimumDurationBasisPoints,
+            int resistanceWindowTicks)
+        {
+            InitialDurationBasisPoints = initialDurationBasisPoints > 0
+                && initialDurationBasisPoints <= 10000
+                ? initialDurationBasisPoints
+                : throw new ArgumentOutOfRangeException(
+                    nameof(initialDurationBasisPoints));
+            ResistancePerApplicationBasisPoints =
+                resistancePerApplicationBasisPoints >= 0
+                && resistancePerApplicationBasisPoints <= 10000
+                    ? resistancePerApplicationBasisPoints
+                    : throw new ArgumentOutOfRangeException(
+                        nameof(resistancePerApplicationBasisPoints));
+            MinimumDurationBasisPoints = minimumDurationBasisPoints > 0
+                && minimumDurationBasisPoints <= InitialDurationBasisPoints
+                ? minimumDurationBasisPoints
+                : throw new ArgumentOutOfRangeException(
+                    nameof(minimumDurationBasisPoints));
+            if (ResistancePerApplicationBasisPoints > 0
+                && resistanceWindowTicks <= 0)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(resistanceWindowTicks),
+                    "Incremental control resistance requires a positive window.");
+            }
+
+            ResistanceWindowTicks = resistanceWindowTicks >= 0
+                ? resistanceWindowTicks
+                : throw new ArgumentOutOfRangeException(
+                    nameof(resistanceWindowTicks));
+        }
+
+        private ControlResistanceDefinition()
+        {
+            InitialDurationBasisPoints = 10000;
+            MinimumDurationBasisPoints = 10000;
+        }
+
+        public static ControlResistanceDefinition Unmodified { get; } =
+            new ControlResistanceDefinition();
+
+        public int InitialDurationBasisPoints { get; }
+        public int ResistancePerApplicationBasisPoints { get; }
+        public int MinimumDurationBasisPoints { get; }
+        public int ResistanceWindowTicks { get; }
+        public bool HasIncrementalResistance =>
+            ResistancePerApplicationBasisPoints > 0;
+    }
+
     public sealed class TargetingBehaviorDefinition
     {
         private TargetingBehaviorDefinition()
@@ -75,7 +130,8 @@ namespace Combat.Core.Battle
             AbilityDefinition basicAbility,
             IReadOnlyList<AbilityDefinition> abilities,
             AiDefinition aiDefinition,
-            TargetingBehaviorDefinition targetingBehavior)
+            TargetingBehaviorDefinition targetingBehavior,
+            ControlResistanceDefinition controlResistance = null)
         {
             Id = string.IsNullOrWhiteSpace(id) ? throw new ArgumentException("Combatant definition id is required.", nameof(id)) : id;
             Radius = radius >= BattleScalar.Zero ? radius : throw new ArgumentOutOfRangeException(nameof(radius));
@@ -84,6 +140,8 @@ namespace Combat.Core.Battle
             AiDefinition = aiDefinition;
             TargetingBehavior = targetingBehavior ??
                 throw new ArgumentNullException(nameof(targetingBehavior));
+            ControlResistance = controlResistance
+                ?? ControlResistanceDefinition.Unmodified;
             ValidateRequiredStats(Stats, Id);
             _abilities = CopyAbilities(BasicAbility, abilities);
             _readOnlyAbilities = new ReadOnlyCollection<AbilityDefinition>(_abilities);
@@ -95,6 +153,7 @@ namespace Combat.Core.Battle
         public AbilityDefinition BasicAbility { get; }
         public AiDefinition AiDefinition { get; }
         public TargetingBehaviorDefinition TargetingBehavior { get; }
+        public ControlResistanceDefinition ControlResistance { get; }
         public IReadOnlyList<AbilityDefinition> Abilities => _readOnlyAbilities;
 
         private static void ValidateRequiredStats(BattleStatBlock stats, string id)

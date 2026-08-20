@@ -38,16 +38,28 @@ namespace Combat.Unity.Authoring
         [SerializeField] private int _teamId;
         [SerializeField] private CombatantConfigAsset _combatant;
         [SerializeField] private Vector2 _position;
+        [SerializeField, Min(1)] private int _currentHealth;
+        [SerializeField, Min(0f)] private float _initialSkillCooldownSeconds;
 
-        public SpawnEntry(int teamId, CombatantConfigAsset combatant, Vector2 position)
+        public SpawnEntry(
+            int teamId,
+            CombatantConfigAsset combatant,
+            Vector2 position,
+            int currentHealth,
+            float initialSkillCooldownSeconds = 0f)
         {
             _teamId = teamId;
             _combatant = combatant;
             _position = position;
+            _currentHealth = currentHealth;
+            _initialSkillCooldownSeconds = initialSkillCooldownSeconds;
         }
 
         public int TeamId => _teamId;
         public CombatantConfigAsset Combatant => _combatant;
         public Vector2 Position => _position;
+        public int CurrentHealth => _currentHealth;
+        public float InitialSkillCooldownSeconds =>
+            _initialSkillCooldownSeconds;
     }
 }

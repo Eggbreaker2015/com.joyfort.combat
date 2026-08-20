@@ -88,6 +88,43 @@ namespace Combat.Core.Battle
             CollectAliveUnits(world, sourceTeamId, teamFilter, hasRadius: true, center, radius, results);
         }
 
+        public static int CountAliveUnitsInRadius(
+            BattleWorld world,
+            TeamId sourceTeamId,
+            BattleTargetTeamFilter teamFilter,
+            BattleVector2 center,
+            BattleScalar radius,
+            EntityId excludedEntity)
+        {
+            if (radius < BattleScalar.Zero)
+            {
+                throw new ArgumentOutOfRangeException(nameof(radius));
+            }
+
+            var count = 0;
+            BattleScalar radiusSquared = radius * radius;
+            IReadOnlyList<EntityId> entities = world.UnitComponents.Entities;
+            for (var i = 0; i < entities.Count; i++)
+            {
+                EntityId entity = entities[i];
+                if (entity.Equals(excludedEntity)
+                    || !TryCreateCandidate(
+                        world,
+                        entity,
+                        sourceTeamId,
+                        teamFilter,
+                        out BattleUnitQueryResult candidate)
+                    || BattleVector2.SqrDistanceScalar(center, candidate.Position) > radiusSquared)
+                {
+                    continue;
+                }
+
+                count++;
+            }
+
+            return count;
+        }
+
         public static bool TrySelectNearest(
             BattleWorld world,
             BattleVector2 center,
@@ -263,6 +300,53 @@ namespace Combat.Core.Battle
             return hasSelected;
         }
 
+        public static bool TrySelectMostWoundedInRadius(
+            BattleWorld world,
+            TeamId sourceTeamId,
+            BattleTargetTeamFilter teamFilter,
+            BattleVector2 center,
+            BattleScalar radius,
+            out BattleUnitQueryResult result)
+        {
+            if (radius < BattleScalar.Zero)
+            {
+                throw new ArgumentOutOfRangeException(nameof(radius));
+            }
+
+            result = default;
+            var hasSelected = false;
+            BattleScalar radiusSqr = radius * radius;
+            IReadOnlyList<EntityId> entities =
+                world.UnitComponents.Entities;
+            for (var i = 0; i < entities.Count; i++)
+            {
+                if (!TryCreateCandidate(
+                        world,
+                        entities[i],
+                        sourceTeamId,
+                        teamFilter,
+                        out BattleUnitQueryResult candidate)
+                    || candidate.CurrentHealth >= candidate.MaxHealth
+                    || BattleVector2.SqrDistanceScalar(
+                        center,
+                        candidate.Position) > radiusSqr)
+                {
+                    continue;
+                }
+
+                if (!hasSelected
+                    || HasLowerHealthPercentage(candidate, result)
+                    || HasEqualHealthPercentage(candidate, result)
+                    && candidate.UnitId.Value < result.UnitId.Value)
+                {
+                    hasSelected = true;
+                    result = candidate;
+                }
+            }
+
+            return hasSelected;
+        }
+
         public static bool TryGetAliveUnit(BattleWorld world, EntityId entity, out BattleUnitQueryResult result)
         {
             return TryCreateAliveUnit(world, entity, out result);
@@ -301,6 +385,22 @@ namespace Combat.Core.Battle
         public static int CompareByUnitId(BattleUnitQueryResult left, BattleUnitQueryResult right)
         {
             return left.UnitId.Value.CompareTo(right.UnitId.Value);
+        }
+
+        private static bool HasLowerHealthPercentage(
+            BattleUnitQueryResult candidate,
+            BattleUnitQueryResult selected)
+        {
+            return (long)candidate.CurrentHealth * selected.MaxHealth
+                < (long)selected.CurrentHealth * candidate.MaxHealth;
+        }
+
+        private static bool HasEqualHealthPercentage(
+            BattleUnitQueryResult candidate,
+            BattleUnitQueryResult selected)
+        {
+            return (long)candidate.CurrentHealth * selected.MaxHealth
+                == (long)selected.CurrentHealth * candidate.MaxHealth;
         }
 
         private static void CollectAliveUnits(

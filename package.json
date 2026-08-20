@@ -1,14 +1,24 @@
 {
   "name": "com.joyfort.combat",
-  "version": "0.1.5",
+  "version": "0.4.0",
   "displayName": "Joyfort Combat Framework",
   "description": "Deterministic headless combat rules, runtime presentation bridge, and Unity/Tuanjie authoring adapters.",
   "unity": "2022.3",
+  "license": "MIT",
   "dependencies": {
     "com.mrdav30.fixedmathsharp.lean": "5.0.1"
   },
   "documentationUrl": "https://github.com/Eggbreaker2015/com.joyfort.combat/tree/main/Documentation~",
+  "changelogUrl": "https://github.com/Eggbreaker2015/com.joyfort.combat/blob/main/CHANGELOG.md",
+  "keywords": [
+    "combat",
+    "deterministic",
+    "headless",
+    "unity",
+    "tuanjie"
+  ],
   "author": {
-    "name": "Joyfort"
+    "name": "Joyfort",
+    "url": "https://github.com/Eggbreaker2015"
   }
 }

@@ -156,6 +156,7 @@ namespace Combat.Core.Battle
                 secondsPerTick,
                 ticksPerSecond,
                 useTickRate,
+                tick,
                 scratch);
             if (!localAvoidanceEnabled)
             {
@@ -176,7 +177,12 @@ namespace Combat.Core.Battle
                     frame,
                     OverlapRecoveryPassCount,
                     scratch.Avoidance);
-            ApplyRecoverySnapshot(world, scratch, recovery, agentCount);
+            ApplyRecoverySnapshot(
+                world,
+                tick,
+                scratch,
+                recovery,
+                agentCount);
 
             var recoveredFrame = new LocalAvoidanceFrame(
                 scratch.Agents,
@@ -200,6 +206,7 @@ namespace Combat.Core.Battle
             BattleScalar secondsPerTick,
             int ticksPerSecond,
             bool useTickRate,
+            BattleTick tick,
             Scratch scratch)
         {
             IReadOnlyList<EntityId> entities = world.UnitComponents.Entities;
@@ -229,6 +236,7 @@ namespace Combat.Core.Battle
                     entity,
                     position.Position,
                     maxStepDistance,
+                    tick,
                     scratch,
                     agentCount,
                     useRecoveredTargetPositions: false,
@@ -308,6 +316,7 @@ namespace Combat.Core.Battle
             EntityId entity,
             BattleVector2 position,
             BattleScalar maxStepDistance,
+            BattleTick tick,
             Scratch scratch,
             int agentCount,
             bool useRecoveredTargetPositions,
@@ -319,32 +328,39 @@ namespace Combat.Core.Battle
                 return BattleVector2.Zero;
             }
 
-            if (BattleIntentFilters.TryGetMoveToPosition(
+            if (UnitOrderFilters.TryGetActiveMoveToPosition(
                 world,
                 entity,
-                out BattleVector2 destination))
+                out BattleUnitOrder moveOrder))
             {
                 return CalculateStep(
                     position,
-                    destination,
+                    moveOrder.Destination,
                     BattleScalar.Zero,
                     maxStepDistance,
                     out stopsAtPreferredStep);
             }
 
-            if (!BattleIntentFilters.AllowsAutoBehavior(world, entity)
+            if (!UnitOrderFilters.AllowsAutomaticApproach(world, entity)
+                || !UnitOrderFilters.AllowsAutomaticEngagement(
+                    world,
+                    entity)
                 || !world.AbilityComponents.TryGet(
                     entity,
                     out AbilityComponent abilities)
-                || !AbilityEngagement.TryGetMovementRange(
-                    abilities,
-                    out BattleScalar engagementRange)
                 || !TryGetMovementTarget(
                     world,
                     entity,
                     position,
                     out EntityId movementTarget,
-                    out PositionComponent targetPosition))
+                    out PositionComponent targetPosition)
+                || !AbilityEngagement.TryGetEnemyMovementRange(
+                    world,
+                    entity,
+                    movementTarget,
+                    abilities,
+                    tick,
+                    out BattleScalar engagementRange))
             {
                 return BattleVector2.Zero;
             }
@@ -375,7 +391,7 @@ namespace Combat.Core.Battle
             if (world.TargetComponents.TryGet(
                     entity,
                     out TargetComponent current)
-                && BattleIntentFilters.IsValidFocusTarget(
+                && UnitOrderFilters.IsValidFocusTarget(
                     world,
                     entity,
                     current.Target)
@@ -387,7 +403,9 @@ namespace Combat.Core.Battle
                 return true;
             }
 
-            if (!BattleIntentFilters.AllowsAutoTargetSelection(world, entity)
+            if (!UnitOrderFilters.AllowsAutomaticTargetSelection(
+                    world,
+                    entity)
                 || !world.TryGetTeamId(entity, out TeamId teamId)
                 || !BattleUnitQuery.TrySelectNearest(
                     world,
@@ -450,6 +468,7 @@ namespace Combat.Core.Battle
 
         private static void ApplyRecoverySnapshot(
             BattleWorld world,
+            BattleTick tick,
             Scratch scratch,
             LocalAvoidanceRecoveryResult recovery,
             int agentCount)
@@ -472,6 +491,7 @@ namespace Combat.Core.Battle
                     scratch.Entities[i],
                     recovered.Position,
                     maxStepDistance,
+                    tick,
                     scratch,
                     agentCount,
                     useRecoveredTargetPositions: true,
@@ -557,9 +577,7 @@ namespace Combat.Core.Battle
                     tick,
                     scratch.Entities[i],
                     agent,
-                    agent.Position + agent.PreferredStep,
-                    agent.PreferredStep,
-                    wasRecovered: false);
+                    agent.Position + agent.PreferredStep);
             }
         }
 
@@ -586,9 +604,7 @@ namespace Combat.Core.Battle
                     tick,
                     entity,
                     agent,
-                    nextPosition,
-                    decision.SelectedStep,
-                    scratch.RecoveredMoved[i]);
+                    nextPosition);
             }
         }
 
@@ -599,18 +615,33 @@ namespace Combat.Core.Battle
             BattleTick tick,
             EntityId entity,
             LocalAvoidanceAgent agent,
-            BattleVector2 nextPosition,
-            BattleVector2 selectedStep,
-            bool wasRecovered)
+            BattleVector2 nextPosition)
         {
-            bool selectedStepMoved = selectedStep.XRaw != 0L
-                || selectedStep.YRaw != 0L;
-            if (selectedStep.SqrMagnitudeScalar > BattleScalar.Epsilon
+            BattleVector2 currentPosition = world.PositionComponents.TryGet(
+                    entity,
+                    out PositionComponent current)
+                ? current.Position
+                : agent.Position;
+            if (BattleStaticSpatialQuery.TryFindFirstBlockingHit(
+                    world.SpatialMap,
+                    currentPosition,
+                    nextPosition,
+                    agent.Radius,
+                    BattleSpatialQueryCategories.UnitMovement,
+                    out BattleStaticSpatialHit wallHit))
+            {
+                nextPosition = wallHit.Position;
+            }
+
+            BattleVector2 committedStep = nextPosition - currentPosition;
+            bool committedMoved = committedStep.XRaw != 0L
+                || committedStep.YRaw != 0L;
+            if (committedStep.SqrMagnitudeScalar > BattleScalar.Epsilon
                 && UnitControlRules.CanTurn(world, entity))
             {
                 world.TrySetUnitFacing(
                     entity,
-                    selectedStep,
+                    committedStep,
                     events,
                     eventSequence,
                     tick);
@@ -619,23 +650,68 @@ namespace Combat.Core.Battle
             world.PositionComponents.Set(
                 entity,
                 new PositionComponent(nextPosition, agent.Radius));
-            if (!wasRecovered && !selectedStepMoved)
+            if (committedMoved
+                && world.TryGetUnitId(entity, out UnitId unitId)
+                && world.TryGetTeamId(entity, out TeamId teamId))
+            {
+                events.Write(BattleEvent.UnitMoved(
+                    eventSequence.Next(),
+                    tick,
+                    unitId,
+                    teamId,
+                    nextPosition));
+            }
+
+            TryCompleteMoveOrder(
+                world,
+                events,
+                eventSequence,
+                tick,
+                entity,
+                nextPosition);
+        }
+
+        private static void TryCompleteMoveOrder(
+            BattleWorld world,
+            EventBuffer<BattleEvent> events,
+            EventSequence eventSequence,
+            BattleTick tick,
+            EntityId entity,
+            BattleVector2 committedPosition)
+        {
+            if (!world.UnitOrderComponents.TryGet(
+                    entity,
+                    out UnitOrderComponent current)
+                || current.LifecycleState
+                    != UnitOrderLifecycleState.Active
+                || current.Order.LocomotionMode
+                    != BattleUnitLocomotionMode.MoveToPosition
+                || BattleVector2.DistanceScalar(
+                    committedPosition,
+                    current.Order.Destination)
+                    > current.Order.ArrivalTolerance)
             {
                 return;
             }
 
-            if (!world.TryGetUnitId(entity, out UnitId unitId)
+            UnitOrderComponent completed = current.Complete();
+            world.UnitOrderComponents.Set(entity, completed);
+            TargetingSystem.ClearAutomaticTarget(world, entity);
+            if (events == null
+                || eventSequence == null
+                || !world.TryGetUnitId(entity, out UnitId unitId)
                 || !world.TryGetTeamId(entity, out TeamId teamId))
             {
                 return;
             }
 
-            events.Write(BattleEvent.UnitMoved(
+            events.Write(BattleEvent.UnitOrderCompleted(
                 eventSequence.Next(),
                 tick,
                 unitId,
                 teamId,
-                nextPosition));
+                completed.Revision,
+                completed.Order));
         }
 
         private sealed class AgentIdComparer : IComparer<LocalAvoidanceAgent>

@@ -27,6 +27,13 @@ namespace Combat.Core.Battle
         GreaterOrEqual
     }
 
+    public enum BattleNearbyUnitTeamFilter
+    {
+        Allies,
+        Enemies,
+        AllUnits
+    }
+
     public enum BattleConditionOperandKind
     {
         LiteralInt,
@@ -38,7 +45,8 @@ namespace Combat.Core.Battle
         StatusCount,
         StatusStackCount,
         StatValue,
-        DistanceBetween
+        DistanceBetween,
+        NearbyUnitCount
     }
 
     public enum BattleConditionOperandValueKind
@@ -187,6 +195,14 @@ namespace Combat.Core.Battle
             return new BattleDistanceBetweenConditionOperandDefinition(subject, otherSubject);
         }
 
+        public static BattleConditionOperandDefinition NearbyUnitCount(
+            BattleConditionSubject subject,
+            BattleNearbyUnitTeamFilter teamFilter,
+            BattleScalar radius)
+        {
+            return new BattleNearbyUnitCountConditionOperandDefinition(subject, teamFilter, radius);
+        }
+
         internal abstract BattleConditionOperandDefinition Copy();
 
         internal static BattleConditionOperandDefinition CopyValidated(BattleConditionOperandDefinition operand)
@@ -248,6 +264,7 @@ namespace Combat.Core.Battle
                 case BattleConditionOperandKind.StatusStackCount:
                 case BattleConditionOperandKind.StatValue:
                 case BattleConditionOperandKind.DistanceBetween:
+                case BattleConditionOperandKind.NearbyUnitCount:
                     return kind;
                 default:
                     throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unsupported battle condition operand kind.");
@@ -434,6 +451,44 @@ namespace Combat.Core.Battle
         internal override BattleConditionOperandDefinition Copy()
         {
             return new BattleDistanceBetweenConditionOperandDefinition(Subject, OtherSubject);
+        }
+    }
+
+    public sealed class BattleNearbyUnitCountConditionOperandDefinition : BattleConditionOperandDefinition
+    {
+        public BattleNearbyUnitCountConditionOperandDefinition(
+            BattleConditionSubject subject,
+            BattleNearbyUnitTeamFilter teamFilter,
+            BattleScalar radius)
+            : base(BattleConditionOperandKind.NearbyUnitCount, BattleConditionOperandValueKind.Int)
+        {
+            Subject = ValidateSubject(subject);
+            TeamFilter = ValidateTeamFilter(teamFilter);
+            Radius = radius >= BattleScalar.Zero
+                ? radius
+                : throw new ArgumentOutOfRangeException(nameof(radius));
+        }
+
+        public BattleConditionSubject Subject { get; }
+        public BattleNearbyUnitTeamFilter TeamFilter { get; }
+        public BattleScalar Radius { get; }
+
+        internal override BattleConditionOperandDefinition Copy()
+        {
+            return new BattleNearbyUnitCountConditionOperandDefinition(Subject, TeamFilter, Radius);
+        }
+
+        internal static BattleNearbyUnitTeamFilter ValidateTeamFilter(BattleNearbyUnitTeamFilter teamFilter)
+        {
+            switch (teamFilter)
+            {
+                case BattleNearbyUnitTeamFilter.Allies:
+                case BattleNearbyUnitTeamFilter.Enemies:
+                case BattleNearbyUnitTeamFilter.AllUnits:
+                    return teamFilter;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(teamFilter), teamFilter, "Unsupported nearby-unit team filter.");
+            }
         }
     }
 

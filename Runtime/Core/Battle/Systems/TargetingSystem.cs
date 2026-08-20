@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using Combat.Foundation.Events;
 
@@ -22,9 +23,33 @@ namespace Combat.Core.Battle
                     continue;
                 }
 
-                if (BattleIntentFilters.TryGetFocusTarget(world, entity, out EntityId focusTarget))
+                if (!UnitOrderFilters.AllowsAutomaticTargetSelection(world, entity))
                 {
-                    if (BattleIntentFilters.IsValidFocusTarget(world, entity, focusTarget))
+                    ClearPendingAttacker(world, entity);
+                    continue;
+                }
+
+                if (TryResolveForcedTarget(
+                    world,
+                    entity,
+                    team.TeamId,
+                    out EntityId forcedTarget))
+                {
+                    SetTarget(world, entity, forcedTarget);
+                    world.TargetingStateComponents.Set(entity, default);
+                    TryFaceUnitTowardsTarget(
+                        world,
+                        entity,
+                        forcedTarget,
+                        events,
+                        eventSequence,
+                        tick);
+                    continue;
+                }
+
+                if (UnitOrderFilters.TryGetFocusTarget(world, entity, out EntityId focusTarget))
+                {
+                    if (UnitOrderFilters.IsValidFocusTarget(world, entity, focusTarget))
                     {
                         SetTarget(world, entity, focusTarget);
                         world.TargetingStateComponents.Set(entity, default);
@@ -33,14 +58,14 @@ namespace Combat.Core.Battle
                     else
                     {
                         ClearAutomaticTarget(world, entity);
+                        CompleteInvalidFocusOrder(
+                            world,
+                            entity,
+                            events,
+                            eventSequence,
+                            tick);
                     }
 
-                    continue;
-                }
-
-                if (!BattleIntentFilters.AllowsAutoTargetSelection(world, entity))
-                {
-                    ClearPendingAttacker(world, entity);
                     continue;
                 }
 
@@ -87,6 +112,7 @@ namespace Combat.Core.Battle
                         entity,
                         state,
                         attacker,
+                        tick,
                         clearRejection: true);
                     world.TargetingStateComponents.Set(entity, state);
                     SetTarget(world, entity, attacker);
@@ -115,6 +141,7 @@ namespace Combat.Core.Battle
                             entity,
                             WithoutPendingAttacker(state),
                             nearest,
+                            tick,
                             clearRejection: false)
                         : ClearTrackingAndPending(state));
                 TryFaceUnitTowardsTarget(world, entity, nearest, events, eventSequence, tick);
@@ -132,7 +159,7 @@ namespace Combat.Core.Battle
                 || !world.TryGetTeamId(attacker, out TeamId attackerTeam)
                 || !world.TryGetTeamId(defender, out TeamId defenderTeam)
                 || attackerTeam.Equals(defenderTeam)
-                || !BattleIntentFilters.AllowsAutoTargetSelection(world, defender)
+                || !UnitOrderFilters.AllowsAutomaticTargetSelection(world, defender)
                 || TryGetValidEnemyTarget(
                     world,
                     defender,
@@ -179,6 +206,43 @@ namespace Combat.Core.Battle
             }
         }
 
+        private static void CompleteInvalidFocusOrder(
+            BattleWorld world,
+            EntityId entity,
+            EventBuffer<BattleEvent> events,
+            EventSequence eventSequence,
+            BattleTick tick)
+        {
+            if (!world.UnitOrderComponents.TryGet(
+                    entity,
+                    out UnitOrderComponent current)
+                || current.LifecycleState
+                    != UnitOrderLifecycleState.Active
+                || current.Order.EngagementMode
+                    != BattleUnitEngagementMode.FocusTarget)
+            {
+                return;
+            }
+
+            UnitOrderComponent completed = current.Complete();
+            world.UnitOrderComponents.Set(entity, completed);
+            if (events == null
+                || eventSequence == null
+                || !world.TryGetUnitId(entity, out UnitId unitId)
+                || !world.TryGetTeamId(entity, out TeamId teamId))
+            {
+                return;
+            }
+
+            events.Write(BattleEvent.UnitOrderCompleted(
+                eventSequence.Next(),
+                tick,
+                unitId,
+                teamId,
+                completed.Revision,
+                completed.Order));
+        }
+
         private static void TryFaceUnitTowardsTarget(
             BattleWorld world,
             EntityId entity,
@@ -197,7 +261,11 @@ namespace Combat.Core.Battle
         {
             if (!world.TargetComponents.TryGet(entity, out TargetComponent target)
                 || !BattleUnitQuery.TryGetAliveUnit(world, target.Target, out BattleUnitQueryResult targetUnit)
-                || !BattleUnitQuery.IsTeamAllowed(teamId, targetUnit.TeamId, BattleTargetTeamFilter.Enemies))
+                || !BattleUnitQuery.IsTeamAllowed(teamId, targetUnit.TeamId, BattleTargetTeamFilter.Enemies)
+                || !CanRetainEnemyTarget(
+                    world,
+                    entity,
+                    targetUnit.Position))
             {
                 targetEntity = default;
                 return false;
@@ -205,6 +273,25 @@ namespace Combat.Core.Battle
 
             targetEntity = target.Target;
             return true;
+        }
+
+        private static bool CanRetainEnemyTarget(
+            BattleWorld world,
+            EntityId entity,
+            BattleVector2 targetPosition)
+        {
+            if (CanAcquireEnemyWithoutLineOfSight(world, entity))
+            {
+                return true;
+            }
+
+            return world.PositionComponents.TryGet(
+                    entity,
+                    out PositionComponent sourcePosition)
+                && BattleStaticSpatialQuery.HasLineOfSight(
+                    world.SpatialMap,
+                    sourcePosition.Position,
+                    targetPosition);
         }
 
         private static EntityId FindNearestEnemy(
@@ -219,25 +306,88 @@ namespace Combat.Core.Battle
                 return default;
             }
 
-            bool found = behavior.LimitsAcquisitionRange
-                ? BattleUnitQuery.TrySelectNearestInRadius(
-                    world,
-                    position.Position,
-                    behavior.AcquisitionRange,
-                    teamId,
-                    BattleTargetTeamFilter.Enemies,
-                    state.RejectedTarget,
-                    out BattleUnitQueryResult nearest)
-                : BattleUnitQuery.TrySelectNearest(
-                    world,
-                    position.Position,
-                    teamId,
-                    BattleTargetTeamFilter.Enemies,
-                    state.RejectedTarget,
-                    out nearest);
-            return found
-                ? nearest.Entity
-                : default;
+            IReadOnlyList<EntityId> candidates = world.UnitComponents.Entities;
+            var found = false;
+            EntityId nearestEntity = default;
+            UnitId nearestUnitId = default;
+            BattleScalar nearestDistanceSquared = default;
+            BattleScalar maximumDistanceSquared =
+                behavior.AcquisitionRange * behavior.AcquisitionRange;
+            bool requiresLineOfSight =
+                !CanAcquireEnemyWithoutLineOfSight(world, entity);
+            for (var i = 0; i < candidates.Count; i++)
+            {
+                EntityId candidate = candidates[i];
+                if (candidate.Equals(entity)
+                    || candidate.Equals(state.RejectedTarget)
+                    || !BattleUnitQuery.TryGetAliveUnit(
+                        world,
+                        candidate,
+                        out BattleUnitQueryResult unit)
+                    || !BattleUnitQuery.IsTeamAllowed(
+                        teamId,
+                        unit.TeamId,
+                        BattleTargetTeamFilter.Enemies)
+                    || requiresLineOfSight
+                    && !BattleStaticSpatialQuery.HasLineOfSight(
+                            world.SpatialMap,
+                            position.Position,
+                            unit.Position))
+                {
+                    continue;
+                }
+
+                BattleScalar distanceSquared =
+                    BattleVector2.SqrDistanceScalar(
+                        position.Position,
+                        unit.Position);
+                if (behavior.LimitsAcquisitionRange
+                    && distanceSquared > maximumDistanceSquared)
+                {
+                    continue;
+                }
+
+                if (!found
+                    || distanceSquared < nearestDistanceSquared
+                    || distanceSquared == nearestDistanceSquared
+                    && unit.UnitId.Value < nearestUnitId.Value)
+                {
+                    found = true;
+                    nearestEntity = unit.Entity;
+                    nearestUnitId = unit.UnitId;
+                    nearestDistanceSquared = distanceSquared;
+                }
+            }
+
+            return found ? nearestEntity : default;
+        }
+
+        private static bool CanAcquireEnemyWithoutLineOfSight(
+            BattleWorld world,
+            EntityId entity)
+        {
+            if (!world.AbilityComponents.TryGet(
+                    entity,
+                    out AbilityComponent component))
+            {
+                return false;
+            }
+
+            IReadOnlyList<AbilityState> abilities = component.Abilities;
+            for (var i = 0; i < abilities.Count; i++)
+            {
+                AbilityState ability = abilities[i];
+                if (ability.TargetSelection
+                        == AbilityTargetSelection.CurrentEnemyTarget
+                    && ability.LineOfSightMode
+                        == AbilityLineOfSightMode.Ignored
+                    && ability.HasUsesRemaining)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private static bool ShouldReleaseForNoProgress(
@@ -250,10 +400,12 @@ namespace Combat.Core.Battle
             out TargetingStateComponent nextState)
         {
             if (behavior.NoProgressTimeoutTicks <= 0
-                || !TryGetRemainingDistance(
+                || !TryGetEngagementDistances(
                     world,
                     entity,
                     target,
+                    tick,
+                    out BattleScalar targetDistance,
                     out BattleScalar remainingDistance))
             {
                 nextState = BeginTrackingTarget(
@@ -261,6 +413,7 @@ namespace Combat.Core.Battle
                     entity,
                     state,
                     target,
+                    tick,
                     clearRejection: false);
                 return false;
             }
@@ -270,7 +423,7 @@ namespace Combat.Core.Battle
             {
                 nextState = new TargetingStateComponent(
                     target,
-                    remainingDistance,
+                    targetDistance,
                     noProgressTicks: 0,
                     state.RejectedTarget,
                     state.RejectedUntilTick,
@@ -282,7 +435,7 @@ namespace Combat.Core.Battle
             {
                 nextState = new TargetingStateComponent(
                     target,
-                    remainingDistance,
+                    targetDistance,
                     noProgressTicks: 0,
                     state.RejectedTarget,
                     state.RejectedUntilTick,
@@ -291,12 +444,12 @@ namespace Combat.Core.Battle
             }
 
             BattleScalar improvement =
-                state.ProgressBaseline - remainingDistance;
+                state.ProgressBaseline - targetDistance;
             if (improvement >= behavior.MinimumProgressDistance)
             {
                 nextState = new TargetingStateComponent(
                     target,
-                    remainingDistance,
+                    targetDistance,
                     noProgressTicks: 0,
                     state.RejectedTarget,
                     state.RejectedUntilTick,
@@ -381,20 +534,75 @@ namespace Combat.Core.Battle
                     BattleTargetTeamFilter.Enemies);
         }
 
+        private static bool TryResolveForcedTarget(
+            BattleWorld world,
+            EntityId owner,
+            TeamId ownerTeam,
+            out EntityId forcedTarget)
+        {
+            forcedTarget = default;
+            if (!world.StatusComponents.TryGet(owner, out StatusComponent component))
+            {
+                return false;
+            }
+
+            var hasSelected = false;
+            var selectedPriority = 0;
+            var selectedSourceUnitId = default(UnitId);
+            string selectedStatusId = null;
+            IReadOnlyList<StatusInstance> statuses = component.Statuses;
+            for (var i = 0; i < statuses.Count; i++)
+            {
+                StatusInstance status = statuses[i];
+                if (status.TargetingOverride != StatusTargetingOverride.ForceSource
+                    || !BattleUnitQuery.TryGetAliveUnit(
+                        world,
+                        status.Source,
+                        out BattleUnitQueryResult source)
+                    || !BattleUnitQuery.IsTeamAllowed(
+                        ownerTeam,
+                        source.TeamId,
+                        BattleTargetTeamFilter.Enemies))
+                {
+                    continue;
+                }
+
+                if (!hasSelected
+                    || status.TargetingPriority > selectedPriority
+                    || status.TargetingPriority == selectedPriority
+                    && source.UnitId.Value < selectedSourceUnitId.Value
+                    || status.TargetingPriority == selectedPriority
+                    && source.UnitId.Equals(selectedSourceUnitId)
+                    && StringComparer.Ordinal.Compare(status.Id, selectedStatusId) < 0)
+                {
+                    hasSelected = true;
+                    selectedPriority = status.TargetingPriority;
+                    selectedSourceUnitId = source.UnitId;
+                    selectedStatusId = status.Id;
+                    forcedTarget = source.Entity;
+                }
+            }
+
+            return hasSelected;
+        }
+
         private static TargetingStateComponent BeginTrackingTarget(
             BattleWorld world,
             EntityId entity,
             TargetingStateComponent state,
             EntityId target,
+            BattleTick tick,
             bool clearRejection)
         {
             BattleScalar progressBaseline =
-                TryGetRemainingDistance(
+                TryGetEngagementDistances(
                     world,
                     entity,
                     target,
-                    out BattleScalar remainingDistance)
-                    ? remainingDistance
+                    tick,
+                    out BattleScalar targetDistance,
+                    out _)
+                    ? targetDistance
                     : BattleScalar.Zero;
             return new TargetingStateComponent(
                 trackedTarget: target,
@@ -405,10 +613,12 @@ namespace Combat.Core.Battle
                 pendingAttacker: default);
         }
 
-        private static bool TryGetRemainingDistance(
+        private static bool TryGetEngagementDistances(
             BattleWorld world,
             EntityId entity,
             EntityId target,
+            BattleTick tick,
+            out BattleScalar targetDistance,
             out BattleScalar remainingDistance)
         {
             if (!world.PositionComponents.TryGet(
@@ -420,19 +630,24 @@ namespace Combat.Core.Battle
                 || !world.AbilityComponents.TryGet(
                     entity,
                     out AbilityComponent abilities)
-                || !AbilityEngagement.TryGetMovementRange(
+                || !AbilityEngagement.TryGetEnemyMovementRange(
+                    world,
+                    entity,
+                    target,
                     abilities,
+                    tick,
                     out BattleScalar engagementRange))
             {
+                targetDistance = BattleScalar.Zero;
                 remainingDistance = BattleScalar.Zero;
                 return false;
             }
 
-            BattleScalar distance = BattleVector2.DistanceScalar(
+            targetDistance = BattleVector2.DistanceScalar(
                 position.Position,
                 targetPosition.Position);
-            remainingDistance = distance > engagementRange
-                ? distance - engagementRange
+            remainingDistance = targetDistance > engagementRange
+                ? targetDistance - engagementRange
                 : BattleScalar.Zero;
             return true;
         }

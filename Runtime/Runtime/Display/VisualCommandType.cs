@@ -9,6 +9,7 @@ namespace Combat.Runtime.Display
         PlayAction,
         EndAction,
         PlayHit,
+        PlayBarrier,
         PlayHeal,
         PlayProjectileHit,
         DestroyUnit,

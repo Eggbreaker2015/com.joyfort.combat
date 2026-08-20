@@ -382,7 +382,8 @@ namespace Combat.Core.Battle
         StatusCount,
         StatusStackCount,
         StatValue,
-        DistanceBetween
+        DistanceBetween,
+        NearbyUnitCount
     }
 
     public readonly struct BattleConditionOperandData
@@ -397,7 +398,8 @@ namespace Combat.Core.Battle
             bool boolValue,
             string identifierValue,
             int statusFilterIndex,
-            BattleStatId stat)
+            BattleStatId stat,
+            BattleNearbyUnitTeamFilter nearbyUnitTeamFilter)
         {
             Op = ValidateOp(op);
             ValueKind = ValidateValueKind(valueKind);
@@ -409,6 +411,7 @@ namespace Combat.Core.Battle
             IdentifierValue = identifierValue;
             StatusFilterIndex = statusFilterIndex;
             Stat = BattleConditionOperandDefinition.ValidateStat(stat);
+            NearbyUnitTeamFilter = BattleNearbyUnitCountConditionOperandDefinition.ValidateTeamFilter(nearbyUnitTeamFilter);
         }
 
         public BattleConditionOperandOp Op { get; }
@@ -421,6 +424,7 @@ namespace Combat.Core.Battle
         public string IdentifierValue { get; }
         public int StatusFilterIndex { get; }
         public BattleStatId Stat { get; }
+        public BattleNearbyUnitTeamFilter NearbyUnitTeamFilter { get; }
 
         public static BattleConditionOperandData LiteralInt(int value)
         {
@@ -434,7 +438,8 @@ namespace Combat.Core.Battle
                 boolValue: false,
                 identifierValue: null,
                 statusFilterIndex: -1,
-                stat: BattleStatId.MaxHealth);
+                stat: BattleStatId.MaxHealth,
+                nearbyUnitTeamFilter: BattleNearbyUnitTeamFilter.AllUnits);
         }
 
         public static BattleConditionOperandData LiteralScalar(BattleScalar value)
@@ -449,7 +454,8 @@ namespace Combat.Core.Battle
                 boolValue: false,
                 identifierValue: null,
                 statusFilterIndex: -1,
-                stat: BattleStatId.MaxHealth);
+                stat: BattleStatId.MaxHealth,
+                nearbyUnitTeamFilter: BattleNearbyUnitTeamFilter.AllUnits);
         }
 
         public static BattleConditionOperandData LiteralBool(bool value)
@@ -464,7 +470,8 @@ namespace Combat.Core.Battle
                 boolValue: value,
                 identifierValue: null,
                 statusFilterIndex: -1,
-                stat: BattleStatId.MaxHealth);
+                stat: BattleStatId.MaxHealth,
+                nearbyUnitTeamFilter: BattleNearbyUnitTeamFilter.AllUnits);
         }
 
         public static BattleConditionOperandData LiteralIdentifier(string value)
@@ -484,7 +491,8 @@ namespace Combat.Core.Battle
                 boolValue: false,
                 identifierValue: value,
                 statusFilterIndex: -1,
-                stat: BattleStatId.MaxHealth);
+                stat: BattleStatId.MaxHealth,
+                nearbyUnitTeamFilter: BattleNearbyUnitTeamFilter.AllUnits);
         }
 
         public static BattleConditionOperandData HealthPercent(BattleConditionSubject subject)
@@ -499,7 +507,8 @@ namespace Combat.Core.Battle
                 boolValue: false,
                 identifierValue: null,
                 statusFilterIndex: -1,
-                stat: BattleStatId.MaxHealth);
+                stat: BattleStatId.MaxHealth,
+                nearbyUnitTeamFilter: BattleNearbyUnitTeamFilter.AllUnits);
         }
 
         public static BattleConditionOperandData StatusCount(BattleConditionSubject subject, int statusFilterIndex)
@@ -519,7 +528,8 @@ namespace Combat.Core.Battle
                 boolValue: false,
                 identifierValue: null,
                 statusFilterIndex: statusFilterIndex,
-                stat: BattleStatId.MaxHealth);
+                stat: BattleStatId.MaxHealth,
+                nearbyUnitTeamFilter: BattleNearbyUnitTeamFilter.AllUnits);
         }
 
         public static BattleConditionOperandData StatusStackCount(BattleConditionSubject subject, int statusFilterIndex)
@@ -539,7 +549,8 @@ namespace Combat.Core.Battle
                 boolValue: false,
                 identifierValue: null,
                 statusFilterIndex: statusFilterIndex,
-                stat: BattleStatId.MaxHealth);
+                stat: BattleStatId.MaxHealth,
+                nearbyUnitTeamFilter: BattleNearbyUnitTeamFilter.AllUnits);
         }
 
         public static BattleConditionOperandData StatValue(BattleConditionSubject subject, BattleStatId stat)
@@ -554,7 +565,8 @@ namespace Combat.Core.Battle
                 boolValue: false,
                 identifierValue: null,
                 statusFilterIndex: -1,
-                stat: stat);
+                stat: stat,
+                nearbyUnitTeamFilter: BattleNearbyUnitTeamFilter.AllUnits);
         }
 
         public static BattleConditionOperandData DistanceBetween(BattleConditionSubject subject, BattleConditionSubject otherSubject)
@@ -569,7 +581,32 @@ namespace Combat.Core.Battle
                 boolValue: false,
                 identifierValue: null,
                 statusFilterIndex: -1,
-                stat: BattleStatId.MaxHealth);
+                stat: BattleStatId.MaxHealth,
+                nearbyUnitTeamFilter: BattleNearbyUnitTeamFilter.AllUnits);
+        }
+
+        public static BattleConditionOperandData NearbyUnitCount(
+            BattleConditionSubject subject,
+            BattleNearbyUnitTeamFilter teamFilter,
+            BattleScalar radius)
+        {
+            if (radius < BattleScalar.Zero)
+            {
+                throw new ArgumentOutOfRangeException(nameof(radius));
+            }
+
+            return new BattleConditionOperandData(
+                BattleConditionOperandOp.NearbyUnitCount,
+                BattleConditionOperandValueKind.Int,
+                subject,
+                BattleConditionSubject.Owner,
+                intValue: 0,
+                scalarValue: radius,
+                boolValue: false,
+                identifierValue: null,
+                statusFilterIndex: -1,
+                stat: BattleStatId.MaxHealth,
+                nearbyUnitTeamFilter: teamFilter);
         }
 
         private static BattleConditionOperandOp ValidateOp(BattleConditionOperandOp op)
@@ -585,6 +622,7 @@ namespace Combat.Core.Battle
                 case BattleConditionOperandOp.StatusStackCount:
                 case BattleConditionOperandOp.StatValue:
                 case BattleConditionOperandOp.DistanceBetween:
+                case BattleConditionOperandOp.NearbyUnitCount:
                     return op;
                 default:
                     throw new ArgumentOutOfRangeException(nameof(op), op, "Unsupported battle condition operand op.");

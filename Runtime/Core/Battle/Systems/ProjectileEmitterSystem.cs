@@ -105,7 +105,7 @@ namespace Combat.Core.Battle
         private static void QueueProjectile(BattleWorld world, ProjectileEmitterComponent emitter, BattleVector2 position, BattleVector2 direction, int ticksPerSecond, BattleTick activateOnTick)
         {
             BattleVector2 velocity = direction * (emitter.ProjectilePayload.Speed / BattleScalar.FromInt(ticksPerSecond));
-            world.CommandBuffer.SpawnProjectile(new SpawnProjectileCommand(emitter.Source, emitter.TeamId, position, velocity, emitter.ProjectilePayload, activateOnTick));
+            world.CommandBuffer.SpawnProjectile(new SpawnProjectileCommand(emitter.Source, emitter.Target, emitter.TeamId, position, velocity, emitter.ProjectilePayload, activateOnTick));
         }
 
         private static BattleVector2 ResolveSingleDirection(BattleWorld world, ProjectileEmitterComponent emitter, BattleVector2 position)

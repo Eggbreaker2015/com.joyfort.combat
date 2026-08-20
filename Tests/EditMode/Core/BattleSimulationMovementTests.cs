@@ -17,9 +17,9 @@ namespace Combat.Tests.Core
                 maxTicks: 100,
                 initialSpawns: new[]
                 {
-                    new InitialCombatantSpawn(new TeamId(1), melee, new BattleVector2(0f, 0f)),
-                    new InitialCombatantSpawn(new TeamId(2), melee, new BattleVector2(5f, 0f)),
-                    new InitialCombatantSpawn(new TeamId(2), melee, new BattleVector2(5f, 0f))
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(1), melee, new BattleVector2(0f, 0f)),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(2), melee, new BattleVector2(5f, 0f)),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(2), melee, new BattleVector2(5f, 0f))
                 }));
 
             simulation.Step(BattleInputFrame.Empty);
@@ -38,8 +38,8 @@ namespace Combat.Tests.Core
                 maxTicks: 100,
                 initialSpawns: new[]
                 {
-                    new InitialCombatantSpawn(new TeamId(1), melee, new BattleVector2(0f, 0f)),
-                    new InitialCombatantSpawn(new TeamId(2), melee, new BattleVector2(5f, 0f))
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(1), melee, new BattleVector2(0f, 0f)),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(2), melee, new BattleVector2(5f, 0f))
                 },
                 default,
                 automaticVictoryEnabled: true,
@@ -63,6 +63,56 @@ namespace Combat.Tests.Core
         }
 
         [Test]
+        public void MoveToPosition_HighSpeedStepStopsBeforeStaticWall()
+        {
+            var mover = TestCombatants.Create(
+                "mover",
+                maxHealth: 20,
+                moveSpeed: 100f,
+                attackRange: 1f,
+                attackDamage: 0,
+                attackCooldownTicks: 2);
+            var simulation = new BattleSimulation(new BattleConfig(
+                ticksPerSecond: 10,
+                maxTicks: 10,
+                initialSpawns: new[]
+                {
+                    InitialCombatantSpawn.AtFullHealth(
+                        new TeamId(1),
+                        mover,
+                        BattleVector2.Zero)
+                },
+                default,
+                automaticVictoryEnabled: false,
+                localAvoidanceEnabled: false,
+                new BattleSpatialMapDefinition(new[]
+                {
+                    new BattleSpatialEntryDefinition(
+                        stableId: 1,
+                        shapeType: BattleSpatialShapeType.Aabb,
+                        center: new BattleVector2(2f, 0f),
+                        radius: BattleScalar.Zero,
+                        size: new BattleVector2(1f, 4f),
+                        categoryBits: BattleSpatialCategories.Blocking,
+                        maskBits: uint.MaxValue)
+                })));
+
+            simulation.Step(new BattleInputFrame(new[]
+            {
+                TestOrders.MoveToPosition(
+                    new UnitId(1),
+                    new BattleVector2(5f, 0f))
+            }));
+
+            Assert.That(
+                simulation.TryGetUnitRuntimeSnapshot(
+                    new UnitId(1),
+                    out UnitRuntimeSnapshot snapshot),
+                Is.True);
+            Assert.That(snapshot.Position.X, Is.EqualTo(1.25f).Within(0.001f));
+        }
+
+        [Test]
         public void Step_EmptyInputStillRunsAutomaticTargetMoveAndAbilityPipeline()
         {
             var melee = TestCombatants.Create("melee", maxHealth: 20, moveSpeed: 10f, attackRange: 1f, attackDamage: 3, attackCooldownTicks: 2);
@@ -71,8 +121,8 @@ namespace Combat.Tests.Core
                 maxTicks: 100,
                 initialSpawns: new[]
                 {
-                    new InitialCombatantSpawn(new TeamId(1), melee, new BattleVector2(0f, 0f)),
-                    new InitialCombatantSpawn(new TeamId(2), melee, new BattleVector2(2f, 0f))
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(1), melee, new BattleVector2(0f, 0f)),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(2), melee, new BattleVector2(2f, 0f))
                 }));
 
             simulation.Step(BattleInputFrame.Empty);
@@ -99,12 +149,12 @@ namespace Combat.Tests.Core
                 maxTicks: 100,
                 initialSpawns: new[]
                 {
-                    new InitialCombatantSpawn(new TeamId(1), melee, new BattleVector2(0f, 0f)),
-                    new InitialCombatantSpawn(new TeamId(2), melee, new BattleVector2(2f, 0f))
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(1), melee, new BattleVector2(0f, 0f)),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(2), melee, new BattleVector2(2f, 0f))
                 }));
             var input = new BattleInputFrame(new[]
             {
-                BattleInputCommand.Hold(new UnitId(1))
+                TestOrders.Hold(new UnitId(1))
             });
 
             simulation.Step(input);
@@ -122,22 +172,359 @@ namespace Combat.Tests.Core
                 maxTicks: 100,
                 initialSpawns: new[]
                 {
-                    new InitialCombatantSpawn(new TeamId(1), ranged, new BattleVector2(0f, 0f)),
-                    new InitialCombatantSpawn(new TeamId(2), ranged, new BattleVector2(1f, 0f)),
-                    new InitialCombatantSpawn(new TeamId(2), ranged, new BattleVector2(5f, 0f))
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(1), ranged, new BattleVector2(0f, 0f)),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(2), ranged, new BattleVector2(1f, 0f)),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(2), ranged, new BattleVector2(5f, 0f))
                 }));
 
             simulation.Step(new BattleInputFrame(new[]
             {
-                BattleInputCommand.FocusTarget(new UnitId(1), new UnitId(3))
+                TestOrders.FocusTarget(new UnitId(1), new UnitId(3))
             }));
             simulation.Step(new BattleInputFrame(new[]
             {
-                BattleInputCommand.FocusTarget(new UnitId(1), new UnitId(3))
+                TestOrders.FocusTarget(new UnitId(1), new UnitId(3))
             }));
 
             Assert.IsTrue(HasDamage(simulation, new UnitId(1), new UnitId(3)));
             Assert.IsFalse(HasDamage(simulation, new UnitId(1), new UnitId(2)));
+        }
+
+        [Test]
+        public void Step_FocusTargetIgnoresReadyAllyAbilityRangeWhenApproachingEnemy()
+        {
+            AbilityDefinition mend = TestCombatants.Ability(
+                "mend",
+                range: 8f,
+                cooldownTicks: 0,
+                effects: new[] { BattleEffectDefinition.Heal(4) },
+                targetSelection: AbilityTargetSelection.LowestHealthAlly);
+            CombatantDefinition cleric = TestCombatants.Create(
+                "cleric",
+                maxHealth: 20,
+                moveSpeed: 10f,
+                attackRange: 1.8f,
+                attackDamage: 0,
+                attackCooldownTicks: 2,
+                abilities: new[] { mend });
+            CombatantDefinition ally = TestCombatants.Create(
+                "ally",
+                maxHealth: 20,
+                moveSpeed: 0f,
+                attackRange: 1f,
+                attackDamage: 0,
+                attackCooldownTicks: 2);
+            CombatantDefinition enemy = TestCombatants.Create(
+                "enemy",
+                maxHealth: 20,
+                moveSpeed: 0f,
+                attackRange: 1f,
+                attackDamage: 0,
+                attackCooldownTicks: 2);
+            var simulation = new BattleSimulation(new BattleConfig(
+                ticksPerSecond: 10,
+                maxTicks: 100,
+                initialSpawns: new[]
+                {
+                    InitialCombatantSpawn.AtFullHealth(
+                        new TeamId(1),
+                        cleric,
+                        BattleVector2.Zero),
+                    InitialCombatantSpawn.WithCurrentHealth(
+                        new TeamId(1),
+                        ally,
+                        new BattleVector2(0f, 1f),
+                        currentHealth: 10),
+                    InitialCombatantSpawn.AtFullHealth(
+                        new TeamId(2),
+                        enemy,
+                        new BattleVector2(8.2f, 0f))
+                }));
+
+            simulation.Step(new BattleInputFrame(new[]
+            {
+                TestOrders.FocusTarget(new UnitId(1), new UnitId(3)),
+                TestOrders.Hold(new UnitId(2)),
+                TestOrders.Hold(new UnitId(3))
+            }));
+
+            Assert.AreEqual(
+                new BattleVector2(1f, 0f),
+                FindMove(simulation, new UnitId(1)).Position,
+                "A ready ally heal must not make the cleric stop eight units from an enemy target.");
+        }
+
+        [Test]
+        public void Step_FocusTargetIgnoresEnemyAbilityWhoseActivationConditionFails()
+        {
+            BattleConditionProgram requiresWoundedTarget =
+                BattleConditionCompiler.Compile(
+                    new BattleConditionGroup(
+                        BattleConditionMatchMode.All,
+                        new[]
+                        {
+                            BattleConditionDefinition.Compare(
+                                BattleConditionOperandDefinition.HealthPercent(
+                                    BattleConditionSubject.Target),
+                                BattleConditionComparison.Less,
+                                BattleConditionOperandDefinition
+                                    .LiteralPercentBasisPoints(6000))
+                        }));
+            var execute = new AbilityDefinition(
+                "execute",
+                BattleScalar.FromInt(8),
+                cooldownTicks: 0,
+                windupTicks: 0,
+                recoveryTicks: 0,
+                AbilityTargetSelection.CurrentEnemyTarget,
+                TestCombatants.EffectFrames(
+                    0,
+                    new[] { BattleEffectDefinition.Damage(4) }),
+                activationCondition: requiresWoundedTarget);
+            CombatantDefinition attacker = TestCombatants.Create(
+                "attacker",
+                maxHealth: 20,
+                moveSpeed: 10f,
+                attackRange: 1.8f,
+                attackDamage: 0,
+                attackCooldownTicks: 2,
+                abilities: new[] { execute });
+            CombatantDefinition enemy = TestCombatants.Create(
+                "enemy",
+                maxHealth: 20,
+                moveSpeed: 0f,
+                attackRange: 1f,
+                attackDamage: 0,
+                attackCooldownTicks: 2);
+            var simulation = new BattleSimulation(new BattleConfig(
+                ticksPerSecond: 10,
+                maxTicks: 100,
+                initialSpawns: new[]
+                {
+                    InitialCombatantSpawn.AtFullHealth(
+                        new TeamId(1),
+                        attacker,
+                        BattleVector2.Zero),
+                    InitialCombatantSpawn.AtFullHealth(
+                        new TeamId(2),
+                        enemy,
+                        new BattleVector2(8.2f, 0f))
+                }));
+
+            simulation.Step(new BattleInputFrame(new[]
+            {
+                TestOrders.FocusTarget(new UnitId(1), new UnitId(2)),
+                TestOrders.Hold(new UnitId(2))
+            }));
+
+            Assert.AreEqual(
+                new BattleVector2(1f, 0f),
+                FindMove(simulation, new UnitId(1)).Position,
+                "An unavailable execute must not replace the basic enemy engagement range.");
+        }
+
+        [Test]
+        public void Step_FocusTargetUsesSkillThatBecomesReadyDuringCurrentAbilityTick()
+        {
+            AbilityDefinition longShot = TestCombatants.Ability(
+                "long-shot",
+                range: 8f,
+                damage: 1,
+                cooldownTicks: 4);
+            CombatantDefinition attacker = TestCombatants.Create(
+                "attacker",
+                maxHealth: 20,
+                moveSpeed: 10f,
+                attackRange: 1.8f,
+                attackDamage: 0,
+                attackCooldownTicks: 2,
+                abilities: new[] { longShot });
+            CombatantDefinition enemy = TestCombatants.Create(
+                "enemy",
+                maxHealth: 20,
+                moveSpeed: 0f,
+                attackRange: 1f,
+                attackDamage: 0,
+                attackCooldownTicks: 2);
+            var simulation = new BattleSimulation(new BattleConfig(
+                ticksPerSecond: 10,
+                maxTicks: 100,
+                initialSpawns: new[]
+                {
+                    InitialCombatantSpawn.AtFullHealth(
+                        new TeamId(1),
+                        attacker,
+                        BattleVector2.Zero,
+                        initialSkillCooldownTicks: 1),
+                    InitialCombatantSpawn.AtFullHealth(
+                        new TeamId(2),
+                        enemy,
+                        new BattleVector2(7.5f, 0f))
+                }));
+
+            simulation.Step(new BattleInputFrame(new[]
+            {
+                TestOrders.FocusTarget(new UnitId(1), new UnitId(2)),
+                TestOrders.Hold(new UnitId(2))
+            }));
+
+            Assert.IsFalse(
+                HasMove(simulation, new UnitId(1)),
+                "Movement must use the cooldown state that AbilitySystem will observe later in the same tick.");
+            Assert.AreEqual(
+                "long-shot",
+                FindEvent(
+                    simulation,
+                    BattleEventType.AbilityStarted,
+                    new UnitId(1)).AbilityId);
+        }
+
+        [Test]
+        public void Step_FocusTargetIgnoresBlockedLineOfSightSkillRange()
+        {
+            var basic = new AbilityDefinition(
+                "basic-attack",
+                BattleScalar.FromFloat(1.8f),
+                cooldownTicks: 2,
+                windupTicks: 0,
+                recoveryTicks: 0,
+                AbilityTargetSelection.CurrentEnemyTarget,
+                TestCombatants.EffectFrames(
+                    0,
+                    Array.Empty<BattleEffectDefinition>()),
+                lineOfSightMode: AbilityLineOfSightMode.Ignored);
+            var blockedLongShot = new AbilityDefinition(
+                "blocked-long-shot",
+                BattleScalar.FromInt(8),
+                cooldownTicks: 0,
+                windupTicks: 0,
+                recoveryTicks: 0,
+                AbilityTargetSelection.CurrentEnemyTarget,
+                TestCombatants.EffectFrames(
+                    0,
+                    new[] { BattleEffectDefinition.Damage(1) }),
+                lineOfSightMode: AbilityLineOfSightMode.Required);
+            var attacker = new CombatantDefinition(
+                "attacker",
+                BattleScalar.FromFloat(0.25f),
+                TestCombatants.Stats(20, 10f),
+                basic,
+                new[] { blockedLongShot });
+            CombatantDefinition enemy = TestCombatants.Create(
+                "enemy",
+                maxHealth: 20,
+                moveSpeed: 0f,
+                attackRange: 1f,
+                attackDamage: 0,
+                attackCooldownTicks: 2);
+            var simulation = new BattleSimulation(new BattleConfig(
+                ticksPerSecond: 10,
+                maxTicks: 100,
+                initialSpawns: new[]
+                {
+                    InitialCombatantSpawn.AtFullHealth(
+                        new TeamId(1),
+                        attacker,
+                        BattleVector2.Zero),
+                    InitialCombatantSpawn.AtFullHealth(
+                        new TeamId(2),
+                        enemy,
+                        new BattleVector2(8.2f, 0f))
+                },
+                projectileCullingBounds: default,
+                automaticVictoryEnabled: false,
+                localAvoidanceEnabled: false,
+                new BattleSpatialMapDefinition(new[]
+                {
+                    new BattleSpatialEntryDefinition(
+                        stableId: 1,
+                        shapeType: BattleSpatialShapeType.Aabb,
+                        center: new BattleVector2(4f, 0f),
+                        radius: BattleScalar.Zero,
+                        size: new BattleVector2(1f, 4f),
+                        categoryBits: BattleSpatialCategories.Blocking,
+                        maskBits: uint.MaxValue)
+                })));
+
+            simulation.Step(new BattleInputFrame(new[]
+            {
+                TestOrders.FocusTarget(new UnitId(1), new UnitId(2)),
+                TestOrders.Hold(new UnitId(2))
+            }));
+
+            Assert.AreEqual(
+                new BattleVector2(1f, 0f),
+                FindMove(simulation, new UnitId(1)).Position,
+                "A line-of-sight-blocked skill must not make the unit stop at that skill's range.");
+        }
+
+        [Test]
+        public void Step_ChangingEngagementRangeDoesNotCountAsNoProgress()
+        {
+            AbilityDefinition longShot = TestCombatants.Ability(
+                "long-shot",
+                range: 8f,
+                damage: 1,
+                cooldownTicks: 10);
+            var attacker = new CombatantDefinition(
+                "attacker",
+                BattleScalar.FromFloat(0.25f),
+                TestCombatants.Stats(100, 10f),
+                TestCombatants.Ability(
+                    "basic-attack",
+                    range: 1.8f,
+                    damage: 0,
+                    cooldownTicks: 2),
+                new[] { longShot },
+                aiDefinition: null,
+                targetingBehavior: new TargetingBehaviorDefinition(
+                    BattleScalar.FromInt(10),
+                    noProgressTimeoutTicks: 3,
+                    minimumProgressDistance: BattleScalar.FromFloat(0.1f),
+                    rejectedTargetCooldownTicks: 10));
+            CombatantDefinition enemy = TestCombatants.Create(
+                "enemy",
+                maxHealth: 100,
+                moveSpeed: 0f,
+                attackRange: 1f,
+                attackDamage: 0,
+                attackCooldownTicks: 2);
+            var simulation = new BattleSimulation(new BattleConfig(
+                ticksPerSecond: 10,
+                maxTicks: 100,
+                initialSpawns: new[]
+                {
+                    InitialCombatantSpawn.AtFullHealth(
+                        new TeamId(1),
+                        attacker,
+                        BattleVector2.Zero),
+                    InitialCombatantSpawn.AtFullHealth(
+                        new TeamId(2),
+                        enemy,
+                        new BattleVector2(8.2f, 0f))
+                },
+                projectileCullingBounds: default,
+                automaticVictoryEnabled: false));
+
+            simulation.Step(new BattleInputFrame(new[]
+            {
+                TestOrders.Automatic(new UnitId(1)),
+                TestOrders.Hold(new UnitId(2))
+            }));
+            for (var i = 0; i < 4; i++)
+            {
+                simulation.Step(BattleInputFrame.Empty);
+            }
+
+            Assert.IsTrue(
+                simulation.TryGetUnitRuntimeSnapshot(
+                    new UnitId(1),
+                    out UnitRuntimeSnapshot snapshot));
+            Assert.IsTrue(
+                snapshot.HasTarget,
+                "Actual forward movement must retain the target even when the ready skill range changes.");
+            Assert.AreEqual(new UnitId(2), snapshot.TargetUnitId);
+            Assert.Greater(snapshot.Position.XRaw, BattleScalar.FromInt(2).RawValue);
         }
 
         [Test]
@@ -149,8 +536,8 @@ namespace Combat.Tests.Core
                 maxTicks: 100,
                 initialSpawns: new[]
                 {
-                    new InitialCombatantSpawn(new TeamId(1), melee, new BattleVector2(0f, 0f)),
-                    new InitialCombatantSpawn(new TeamId(2), melee, new BattleVector2(5f, 0f))
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(1), melee, new BattleVector2(0f, 0f)),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(2), melee, new BattleVector2(5f, 0f))
                 },
                 default,
                 automaticVictoryEnabled: true,
@@ -177,8 +564,8 @@ namespace Combat.Tests.Core
                 maxTicks: 100,
                 initialSpawns: new[]
                 {
-                    new InitialCombatantSpawn(new TeamId(1), mover, new BattleVector2(0f, 0f)),
-                    new InitialCombatantSpawn(new TeamId(2), blocker, new BattleVector2(2f, 0f))
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(1), mover, new BattleVector2(0f, 0f)),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(2), blocker, new BattleVector2(2f, 0f))
                 },
                 default,
                 automaticVictoryEnabled: false,
@@ -187,8 +574,8 @@ namespace Combat.Tests.Core
 
             simulation.Step(new BattleInputFrame(new[]
             {
-                BattleInputCommand.MoveToPosition(new UnitId(1), new BattleVector2(5f, 0f)),
-                BattleInputCommand.Hold(new UnitId(2))
+                TestOrders.MoveToPosition(new UnitId(1), new BattleVector2(5f, 0f)),
+                TestOrders.Hold(new UnitId(2))
             }));
 
             BattleScalar combinedRadius =
@@ -214,11 +601,11 @@ namespace Combat.Tests.Core
                 maxTicks: 100,
                 initialSpawns: new[]
                 {
-                    new InitialCombatantSpawn(
+                    InitialCombatantSpawn.AtFullHealth(
                         new TeamId(1),
                         mover,
                         BattleVector2.Zero),
-                    new InitialCombatantSpawn(
+                    InitialCombatantSpawn.AtFullHealth(
                         new TeamId(2),
                         blocker,
                         new BattleVector2(2f, 0f))
@@ -228,10 +615,10 @@ namespace Combat.Tests.Core
 
             simulation.Step(new BattleInputFrame(new[]
             {
-                BattleInputCommand.MoveToPosition(
+                TestOrders.MoveToPosition(
                     new UnitId(1),
                     new BattleVector2(5f, 0f)),
-                BattleInputCommand.Hold(new UnitId(2))
+                TestOrders.Hold(new UnitId(2))
             }));
 
             Assert.AreEqual(
@@ -254,11 +641,11 @@ namespace Combat.Tests.Core
                 maxTicks: 100,
                 initialSpawns: new[]
                 {
-                    new InitialCombatantSpawn(
+                    InitialCombatantSpawn.AtFullHealth(
                         new TeamId(1),
                         unit,
                         BattleVector2.Zero),
-                    new InitialCombatantSpawn(
+                    InitialCombatantSpawn.AtFullHealth(
                         new TeamId(2),
                         unit,
                         BattleVector2.Zero)
@@ -268,8 +655,8 @@ namespace Combat.Tests.Core
 
             simulation.Step(new BattleInputFrame(new[]
             {
-                BattleInputCommand.Hold(new UnitId(1)),
-                BattleInputCommand.Hold(new UnitId(2))
+                TestOrders.Hold(new UnitId(1)),
+                TestOrders.Hold(new UnitId(2))
             }));
 
             Assert.AreEqual(
@@ -300,8 +687,8 @@ namespace Combat.Tests.Core
                 maxTicks: 100,
                 initialSpawns: new[]
                 {
-                    new InitialCombatantSpawn(new TeamId(1), mover, BattleVector2.Zero),
-                    new InitialCombatantSpawn(new TeamId(1), mover, BattleVector2.Zero)
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(1), mover, BattleVector2.Zero),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(1), mover, BattleVector2.Zero)
                 },
                 default,
                 automaticVictoryEnabled: false,
@@ -309,8 +696,8 @@ namespace Combat.Tests.Core
                 BattleSpatialMapDefinition.Empty));
             BattleInputFrame input = new BattleInputFrame(new[]
             {
-                BattleInputCommand.MoveToPosition(new UnitId(1), new BattleVector2(5f, 0f)),
-                BattleInputCommand.MoveToPosition(new UnitId(2), new BattleVector2(5f, 0f))
+                TestOrders.MoveToPosition(new UnitId(1), new BattleVector2(5f, 0f)),
+                TestOrders.MoveToPosition(new UnitId(2), new BattleVector2(5f, 0f))
             });
 
             simulation.Step(input);
@@ -337,9 +724,9 @@ namespace Combat.Tests.Core
                 maxTicks: 100,
                 initialSpawns: new[]
                 {
-                    new InitialCombatantSpawn(new TeamId(1), mover, BattleVector2.Zero),
-                    new InitialCombatantSpawn(new TeamId(1), blocker, new BattleVector2(0.7f, 0f)),
-                    new InitialCombatantSpawn(new TeamId(2), blocker, new BattleVector2(1f, -0.4f))
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(1), mover, BattleVector2.Zero),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(1), blocker, new BattleVector2(0.7f, 0f)),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(2), blocker, new BattleVector2(1f, -0.4f))
                 },
                 default,
                 automaticVictoryEnabled: false,
@@ -348,9 +735,9 @@ namespace Combat.Tests.Core
 
             simulation.Step(new BattleInputFrame(new[]
             {
-                BattleInputCommand.MoveToPosition(new UnitId(1), new BattleVector2(5f, 0f)),
-                BattleInputCommand.Hold(new UnitId(2)),
-                BattleInputCommand.Hold(new UnitId(3))
+                TestOrders.MoveToPosition(new UnitId(1), new BattleVector2(5f, 0f)),
+                TestOrders.Hold(new UnitId(2)),
+                TestOrders.Hold(new UnitId(3))
             }));
 
             PositionComponent moverPosition = simulation.World.PositionComponents.Get(
@@ -374,8 +761,8 @@ namespace Combat.Tests.Core
                 maxTicks: 100,
                 initialSpawns: new[]
                 {
-                    new InitialCombatantSpawn(new TeamId(1), unit, BattleVector2.Zero),
-                    new InitialCombatantSpawn(new TeamId(2), unit, BattleVector2.Zero)
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(1), unit, BattleVector2.Zero),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(2), unit, BattleVector2.Zero)
                 },
                 default,
                 automaticVictoryEnabled: false,
@@ -384,8 +771,8 @@ namespace Combat.Tests.Core
 
             simulation.Step(new BattleInputFrame(new[]
             {
-                BattleInputCommand.Hold(new UnitId(1)),
-                BattleInputCommand.Hold(new UnitId(2))
+                TestOrders.Hold(new UnitId(1)),
+                TestOrders.Hold(new UnitId(2))
             }));
 
             PositionComponent first = simulation.World.PositionComponents.Get(
@@ -408,10 +795,10 @@ namespace Combat.Tests.Core
                 maxTicks: 100,
                 initialSpawns: new[]
                 {
-                    new InitialCombatantSpawn(new TeamId(1), unit, BattleVector2.Zero),
-                    new InitialCombatantSpawn(new TeamId(2), unit, BattleVector2.Zero),
-                    new InitialCombatantSpawn(new TeamId(1), unit, new BattleVector2(0.1f, 0f)),
-                    new InitialCombatantSpawn(new TeamId(2), unit, new BattleVector2(-0.1f, 0f))
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(1), unit, BattleVector2.Zero),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(2), unit, BattleVector2.Zero),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(1), unit, new BattleVector2(0.1f, 0f)),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(2), unit, new BattleVector2(-0.1f, 0f))
                 },
                 default,
                 automaticVictoryEnabled: false,
@@ -420,10 +807,10 @@ namespace Combat.Tests.Core
 
             simulation.Step(new BattleInputFrame(new[]
             {
-                BattleInputCommand.Hold(new UnitId(1)),
-                BattleInputCommand.Hold(new UnitId(2)),
-                BattleInputCommand.Hold(new UnitId(3)),
-                BattleInputCommand.Hold(new UnitId(4))
+                TestOrders.Hold(new UnitId(1)),
+                TestOrders.Hold(new UnitId(2)),
+                TestOrders.Hold(new UnitId(3)),
+                TestOrders.Hold(new UnitId(4))
             }));
 
             for (var firstId = 1; firstId <= 4; firstId++)
@@ -463,8 +850,8 @@ namespace Combat.Tests.Core
                 maxTicks: 100,
                 initialSpawns: new[]
                 {
-                    new InitialCombatantSpawn(new TeamId(1), attacker, new BattleVector2(0f, 0f)),
-                    new InitialCombatantSpawn(new TeamId(2), defender, new BattleVector2(10f, 0f))
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(1), attacker, new BattleVector2(0f, 0f)),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(2), defender, new BattleVector2(10f, 0f))
                 }));
 
             simulation.Step(BattleInputFrame.Empty);
@@ -485,8 +872,11 @@ namespace Combat.Tests.Core
                 (attackerPosition.Radius + defenderPosition.Radius).RawValue);
         }
 
-        [Test]
-        public void MovementSystem_UsesBasicAbilityRangeWhenSkillAbilityIsCooling()
+        [TestCase(1, 4f)]
+        [TestCase(2, 1f)]
+        public void MovementSystem_ProjectsSingleCooldownTickWhenChoosingRange(
+            int cooldownRemainingTicks,
+            float expectedDistance)
         {
             var world = new BattleWorld();
             var events = new EventBuffer<BattleEvent>();
@@ -501,7 +891,12 @@ namespace Combat.Tests.Core
                 abilities: new[] { TestCombatants.AbilitySpawn("long-shot", 4f, 0, 2) });
             Spawn(world, new UnitId(2), new TeamId(2), new BattleVector2(5f, 0f), moveSpeed: 0f, basicRange: 1f);
             world.TryFindEntity(new UnitId(1), out EntityId source);
-            world.AbilityComponents.Set(source, world.AbilityComponents.Get(source).WithAbilityCooldownRemainingTicks(1, 1));
+            world.AbilityComponents.Set(
+                source,
+                world.AbilityComponents.Get(source)
+                    .WithAbilityCooldownRemainingTicks(
+                        1,
+                        cooldownRemainingTicks));
 
             TargetingSystem.Run(world);
             MovementSystem.Run(
@@ -517,11 +912,11 @@ namespace Combat.Tests.Core
             PositionComponent sourcePosition = world.PositionComponents.Get(source);
             PositionComponent targetPosition = world.PositionComponents.Get(
                 Entity(world, new UnitId(2)));
-            Assert.Less(
+            Assert.AreEqual(
+                BattleScalar.FromFloat(expectedDistance),
                 BattleVector2.DistanceScalar(
                     sourcePosition.Position,
-                    targetPosition.Position).RawValue,
-                BattleScalar.FromInt(4).RawValue);
+                    targetPosition.Position));
         }
 
         [Test]
@@ -581,8 +976,8 @@ namespace Combat.Tests.Core
                 maxTicks: 100,
                 initialSpawns: new[]
                 {
-                    new InitialCombatantSpawn(new TeamId(1), attacker, new BattleVector2(0f, 0f)),
-                    new InitialCombatantSpawn(new TeamId(2), defender, new BattleVector2(3f, 0f))
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(1), attacker, new BattleVector2(0f, 0f)),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(2), defender, new BattleVector2(3f, 0f))
                 }));
 
             simulation.Step(BattleInputFrame.Empty);
@@ -640,8 +1035,8 @@ namespace Combat.Tests.Core
                 maxTicks: 100,
                 initialSpawns: new[]
                 {
-                    new InitialCombatantSpawn(new TeamId(1), fast, new BattleVector2(0f, 0f)),
-                    new InitialCombatantSpawn(new TeamId(2), fast, new BattleVector2(5f, 0f))
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(1), fast, new BattleVector2(0f, 0f)),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(2), fast, new BattleVector2(5f, 0f))
                 },
                 default,
                 automaticVictoryEnabled: true,
@@ -702,10 +1097,10 @@ namespace Combat.Tests.Core
                 maxTicks: 100,
                 initialSpawns: new[]
                 {
-                    new InitialCombatantSpawn(new TeamId(1), melee, new BattleVector2(0f, -0.25f)),
-                    new InitialCombatantSpawn(new TeamId(1), melee, BattleVector2.Zero),
-                    new InitialCombatantSpawn(new TeamId(1), melee, new BattleVector2(0f, 0.25f)),
-                    new InitialCombatantSpawn(new TeamId(2), target, new BattleVector2(5f, 0f))
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(1), melee, new BattleVector2(0f, -0.25f)),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(1), melee, BattleVector2.Zero),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(1), melee, new BattleVector2(0f, 0.25f)),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(2), target, new BattleVector2(5f, 0f))
                 },
                 default,
                 automaticVictoryEnabled: false,
@@ -739,8 +1134,8 @@ namespace Combat.Tests.Core
                 maxTicks: 100,
                 initialSpawns: new[]
                 {
-                    new InitialCombatantSpawn(new TeamId(1), mover, BattleVector2.Zero),
-                    new InitialCombatantSpawn(new TeamId(1), mover, new BattleVector2(0.5f, 0f))
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(1), mover, BattleVector2.Zero),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(1), mover, new BattleVector2(0.5f, 0f))
                 },
                 default,
                 automaticVictoryEnabled: false,
@@ -748,12 +1143,14 @@ namespace Combat.Tests.Core
                 BattleSpatialMapDefinition.Empty));
             EntityId rear = Entity(simulation, new UnitId(1));
             EntityId front = Entity(simulation, new UnitId(2));
-            simulation.World.IntentComponents.Set(
+            SetMoveOrder(
+                simulation.World,
                 rear,
-                new IntentComponent(BattleIntent.MoveToPosition(rear, new BattleVector2(5f, 0f))));
-            simulation.World.IntentComponents.Set(
+                new BattleVector2(5f, 0f));
+            SetMoveOrder(
+                simulation.World,
                 front,
-                new IntentComponent(BattleIntent.MoveToPosition(front, new BattleVector2(5f, 0f))));
+                new BattleVector2(5f, 0f));
             simulation.World.UnitActionComponents.Set(
                 front,
                 UnitActionComponent.Ability(
@@ -790,9 +1187,7 @@ namespace Combat.Tests.Core
             Assert.IsTrue(world.TryFindEntity(new UnitId(1), out EntityId moving));
             Assert.IsTrue(world.TryFindEntity(new UnitId(3), out EntityId garrisoned));
             Assert.IsTrue(world.TryFindEntity(new UnitId(4), out EntityId dead));
-            world.IntentComponents.Set(
-                moving,
-                new IntentComponent(BattleIntent.MoveToPosition(moving, Position(2))));
+            SetMoveOrder(world, moving, Position(2));
             world.GarrisonedComponents.Set(garrisoned, default);
             world.LifeStateComponents.Set(dead, new LifeStateComponent(LifeState.Dead));
             var scratch = new MovementSystem.Scratch();
@@ -847,9 +1242,7 @@ namespace Combat.Tests.Core
             }
 
             Assert.IsTrue(world.TryFindEntity(new UnitId(1), out EntityId mover));
-            world.IntentComponents.Set(
-                mover,
-                new IntentComponent(BattleIntent.MoveToPosition(mover, Position(10))));
+            SetMoveOrder(world, mover, Position(10));
             var scratch = new MovementSystem.Scratch();
 
             MovementSystem.Run(
@@ -876,9 +1269,7 @@ namespace Combat.Tests.Core
             var world = new BattleWorld();
             Spawn(world, new UnitId(1), new TeamId(1), BattleVector2.Zero, moveSpeed: 7f, basicRange: 1f);
             Assert.IsTrue(world.TryFindEntity(new UnitId(1), out EntityId mover));
-            world.IntentComponents.Set(
-                mover,
-                new IntentComponent(BattleIntent.MoveToPosition(mover, Position(20))));
+            SetMoveOrder(world, mover, Position(20));
             var events = new EventBuffer<BattleEvent>();
 
             MovementSystem.Run(
@@ -907,9 +1298,7 @@ namespace Combat.Tests.Core
             BattleVector2 destination = new BattleVector2(
                 BattleScalar.One / BattleScalar.FromInt(5),
                 BattleScalar.Zero);
-            world.IntentComponents.Set(
-                mover,
-                new IntentComponent(BattleIntent.MoveToPosition(mover, destination)));
+            SetMoveOrder(world, mover, destination);
             var events = new EventBuffer<BattleEvent>();
 
             MovementSystem.Run(
@@ -930,9 +1319,7 @@ namespace Combat.Tests.Core
             Spawn(world, new UnitId(1), new TeamId(1), BattleVector2.Zero, moveSpeed: 0f, basicRange: 1f);
             Spawn(world, new UnitId(2), new TeamId(2), BattleVector2.Zero, moveSpeed: 10f, basicRange: 1f);
             Assert.IsTrue(world.TryFindEntity(new UnitId(2), out EntityId mover));
-            world.IntentComponents.Set(
-                mover,
-                new IntentComponent(BattleIntent.MoveToPosition(mover, BattleVector2.Zero)));
+            SetMoveOrder(world, mover, BattleVector2.Zero);
             var scratch = new MovementSystem.Scratch();
 
             MovementSystem.Run(
@@ -969,8 +1356,8 @@ namespace Combat.Tests.Core
                 maxTicks: 100,
                 initialSpawns: new[]
                 {
-                    new InitialCombatantSpawn(new TeamId(1), attacker, BattleVector2.Zero),
-                    new InitialCombatantSpawn(new TeamId(2), defender, Position(2))
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(1), attacker, BattleVector2.Zero),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(2), defender, Position(2))
                 },
                 default,
                 automaticVictoryEnabled: false));
@@ -990,9 +1377,9 @@ namespace Combat.Tests.Core
                 maxTicks: 100,
                 initialSpawns: new[]
                 {
-                    new InitialCombatantSpawn(new TeamId(1), stationary, new BattleVector2(0f, 0f)),
-                    new InitialCombatantSpawn(new TeamId(2), stationary, new BattleVector2(5f, 0f)),
-                    new InitialCombatantSpawn(new TeamId(2), harmlessFast, new BattleVector2(10f, 0f))
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(1), stationary, new BattleVector2(0f, 0f)),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(2), stationary, new BattleVector2(5f, 0f)),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(2), harmlessFast, new BattleVector2(10f, 0f))
                 }));
 
             simulation.Step(BattleInputFrame.Empty);
@@ -1110,6 +1497,163 @@ namespace Combat.Tests.Core
             return false;
         }
 
+        [Test]
+        public void MoveOrder_CompletesOnceAtCommittedDestination()
+        {
+            CombatantDefinition mover = TestCombatants.Create(
+                "mover",
+                maxHealth: 20,
+                moveSpeed: 1f,
+                attackRange: 1f,
+                attackDamage: 0,
+                attackCooldownTicks: 5);
+            var simulation = new BattleSimulation(new BattleConfig(
+                ticksPerSecond: 10,
+                maxTicks: 20,
+                initialSpawns: new[]
+                {
+                    InitialCombatantSpawn.AtFullHealth(
+                        new TeamId(1),
+                        mover,
+                        BattleVector2.Zero)
+                },
+                projectileCullingBounds: default,
+                automaticVictoryEnabled: false,
+                spatialMap: BattleSpatialMapDefinition.Empty));
+            BattleVector2 destination =
+                new BattleVector2(0.1f, 0f);
+
+            simulation.Step(new BattleInputFrame(new[]
+            {
+                BattleInputCommand.SetUnitOrder(
+                    new UnitId(1),
+                    BattleUnitOrder.MoveToPosition(
+                        destination,
+                        BattleScalar.FromFloat(0.001f)),
+                    BattleActionInterruptionMode.Interrupt)
+            }));
+
+            Assert.That(
+                CountEvents(
+                    simulation,
+                    BattleEventType.UnitOrderCompleted),
+                Is.EqualTo(1));
+            Assert.That(
+                FindMove(simulation, new UnitId(1)).Sequence,
+                Is.LessThan(FindEvent(
+                    simulation,
+                    BattleEventType.UnitOrderCompleted,
+                    new UnitId(1)).Sequence));
+            Assert.IsTrue(
+                simulation.TryGetUnitRuntimeSnapshot(
+                    new UnitId(1),
+                    out UnitRuntimeSnapshot completed));
+            Assert.That(
+                BattleVector2.DistanceScalar(
+                    completed.Position,
+                    destination),
+                Is.LessThanOrEqualTo(
+                    BattleScalar.FromFloat(0.001f)));
+            Assert.That(
+                completed.UnitOrder.LifecycleState,
+                Is.EqualTo(UnitOrderLifecycleState.Completed));
+            int revision = completed.UnitOrder.Revision;
+
+            simulation.Step(BattleInputFrame.Empty);
+
+            Assert.That(
+                CountEvents(
+                    simulation,
+                    BattleEventType.UnitOrderCompleted),
+                Is.Zero);
+            Assert.IsTrue(
+                simulation.TryGetUnitRuntimeSnapshot(
+                    new UnitId(1),
+                    out UnitRuntimeSnapshot stable));
+            Assert.That(
+                stable.Position,
+                Is.EqualTo(completed.Position));
+            Assert.That(stable.UnitOrder.Revision, Is.EqualTo(revision));
+            Assert.That(
+                stable.UnitOrder.LifecycleState,
+                Is.EqualTo(UnitOrderLifecycleState.Completed));
+        }
+
+        [TestCase(BattleUnitEngagementMode.Automatic)]
+        [TestCase(BattleUnitEngagementMode.FocusTarget)]
+        public void CompletedMoveOrder_ClearsEngagementTarget(
+            BattleUnitEngagementMode engagementMode)
+        {
+            CombatantDefinition mover = TestCombatants.Create(
+                "mover",
+                maxHealth: 20,
+                moveSpeed: 1f,
+                attackRange: 1f,
+                attackDamage: 0,
+                attackCooldownTicks: 5,
+                aiDefinition: new AiDefinition("move-order-test"));
+            CombatantDefinition target = TestCombatants.Create(
+                "target",
+                maxHealth: 20,
+                moveSpeed: 0f,
+                attackRange: 1f,
+                attackDamage: 0,
+                attackCooldownTicks: 5);
+            var simulation = new BattleSimulation(new BattleConfig(
+                ticksPerSecond: 10,
+                maxTicks: 20,
+                initialSpawns: new[]
+                {
+                    InitialCombatantSpawn.AtFullHealth(
+                        new TeamId(1),
+                        mover,
+                        BattleVector2.Zero),
+                    InitialCombatantSpawn.AtFullHealth(
+                        new TeamId(2),
+                        target,
+                        new BattleVector2(5f, 0f))
+                },
+                projectileCullingBounds: default,
+                automaticVictoryEnabled: false,
+                spatialMap: BattleSpatialMapDefinition.Empty));
+            BattleVector2 destination =
+                new BattleVector2(0.1f, 0f);
+            UnitId focusTarget = engagementMode
+                    == BattleUnitEngagementMode.FocusTarget
+                ? new UnitId(2)
+                : default;
+
+            simulation.Step(new BattleInputFrame(new[]
+            {
+                BattleInputCommand.SetUnitOrder(
+                    new UnitId(1),
+                    BattleUnitOrder.MoveToPosition(
+                        destination,
+                        BattleScalar.FromFloat(0.001f),
+                        engagementMode,
+                        focusTarget),
+                    BattleActionInterruptionMode.Interrupt)
+            }));
+
+            Assert.IsTrue(
+                simulation.TryGetUnitRuntimeSnapshot(
+                    new UnitId(1),
+                    out UnitRuntimeSnapshot completed));
+            Assert.That(
+                completed.UnitOrder.LifecycleState,
+                Is.EqualTo(UnitOrderLifecycleState.Completed));
+            Assert.That(completed.HasTarget, Is.False);
+
+            simulation.Step(BattleInputFrame.Empty);
+
+            Assert.IsTrue(
+                simulation.TryGetUnitRuntimeSnapshot(
+                    new UnitId(1),
+                    out UnitRuntimeSnapshot stable));
+            Assert.That(stable.HasTarget, Is.False);
+            Assert.That(stable.BrainState, Is.EqualTo("Idle"));
+        }
+
         private static int CountEvents(BattleSimulation simulation, BattleEventType type)
         {
             var count = 0;
@@ -1154,6 +1698,25 @@ namespace Combat.Tests.Core
             return false;
         }
 
+        private static BattleEvent FindEvent(
+            BattleSimulation simulation,
+            BattleEventType type,
+            UnitId unitId)
+        {
+            for (var i = 0; i < simulation.Events.Count; i++)
+            {
+                BattleEvent battleEvent = simulation.Events[i];
+                if (battleEvent.Type == type
+                    && battleEvent.UnitId.Equals(unitId))
+                {
+                    return battleEvent;
+                }
+            }
+
+            Assert.Fail($"No {type} event for {unitId}.");
+            return default;
+        }
+
         private static BattleConfig StalemateConfig(int maxTicks)
         {
             var unit = TestCombatants.Create("stalemate", maxHealth: 20, moveSpeed: 0f, attackRange: 1f, attackDamage: 0, attackCooldownTicks: 1);
@@ -1163,8 +1726,8 @@ namespace Combat.Tests.Core
                 maxTicks: maxTicks,
                 initialSpawns: new[]
                 {
-                    new InitialCombatantSpawn(new TeamId(1), unit, new BattleVector2(0f, 0f)),
-                    new InitialCombatantSpawn(new TeamId(2), unit, new BattleVector2(10f, 0f))
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(1), unit, new BattleVector2(0f, 0f)),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(2), unit, new BattleVector2(10f, 0f))
                 });
         }
 
@@ -1233,6 +1796,19 @@ namespace Combat.Tests.Core
         private static BattleVector2 Position(int x)
         {
             return new BattleVector2(BattleScalar.FromInt(x), BattleScalar.Zero);
+        }
+
+        private static void SetMoveOrder(
+            BattleWorld world,
+            EntityId entity,
+            BattleVector2 destination)
+        {
+            world.UnitOrderComponents.Set(
+                entity,
+                TestOrders.Active(
+                    BattleUnitOrder.MoveToPosition(
+                        destination,
+                        BattleScalar.FromFloat(0.001f))));
         }
 
         private static void Spawn(

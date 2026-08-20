@@ -38,6 +38,15 @@ namespace Combat.Runtime.Runner
                 case BattleEventType.UnitDeployed:
                     _logger.Info(CombatLogTags.Runtime, () => $"{Prefix(battleEvent)} Team {battleEvent.TeamId.Value} Unit {battleEvent.UnitId.Value} deployed.");
                     break;
+                case BattleEventType.UnitOrderAccepted:
+                    _logger.Debug(CombatLogTags.Runtime, () => $"{Prefix(battleEvent)} Unit {battleEvent.UnitId.Value} accepted order revision {battleEvent.OrderRevision}: {battleEvent.UnitOrder}.");
+                    break;
+                case BattleEventType.UnitOrderCompleted:
+                    _logger.Debug(CombatLogTags.Runtime, () => $"{Prefix(battleEvent)} Unit {battleEvent.UnitId.Value} completed order revision {battleEvent.OrderRevision}: {battleEvent.UnitOrder}.");
+                    break;
+                case BattleEventType.UnitOrderRejected:
+                    _logger.Info(CombatLogTags.Runtime, () => $"{Prefix(battleEvent)} Unit {battleEvent.UnitId.Value} rejected order {battleEvent.UnitOrder}: {battleEvent.OrderRejectionReason}.");
+                    break;
                 case BattleEventType.AbilityStarted:
                     _logger.Info(CombatLogTags.Runtime, () => $"{Prefix(battleEvent)} Unit {battleEvent.SourceUnitId.Value} started {battleEvent.EffectSourceKind} '{battleEvent.AbilityId}' on Unit {battleEvent.TargetUnitId.Value}.");
                     break;
@@ -48,7 +57,7 @@ namespace Combat.Runtime.Runner
                     _logger.Info(CombatLogTags.Runtime, () => $"{Prefix(battleEvent)} Team {battleEvent.TeamId.Value} Unit {battleEvent.UnitId.Value} died.");
                     break;
                 case BattleEventType.ProjectileSpawned:
-                    _logger.Info(CombatLogTags.Runtime, () => $"{Prefix(battleEvent)} Team {battleEvent.TeamId.Value} Projectile {battleEvent.ProjectileId.Value} spawned from Unit {battleEvent.SourceUnitId.Value} at {FormatPosition(battleEvent.Position)}.");
+                    _logger.Info(CombatLogTags.Runtime, () => $"{Prefix(battleEvent)} Team {battleEvent.TeamId.Value} {battleEvent.ProjectileCategory} Projectile {battleEvent.ProjectileId.Value} spawned from Unit {battleEvent.SourceUnitId.Value} at {FormatPosition(battleEvent.Position)}.");
                     break;
                 case BattleEventType.ProjectileMoved:
                     _logger.Debug(CombatLogTags.Runtime, () => $"{Prefix(battleEvent)} Projectile {battleEvent.ProjectileId.Value} moved to {FormatPosition(battleEvent.Position)}.");
@@ -64,6 +73,9 @@ namespace Combat.Runtime.Runner
                     break;
                 case BattleEventType.StatusApplied:
                     _logger.Info(CombatLogTags.Runtime, () => $"{Prefix(battleEvent)} Unit {battleEvent.SourceUnitId.Value} applied status '{battleEvent.StatusId}' ({battleEvent.StatusPolarity}) to Unit {battleEvent.TargetUnitId.Value}.");
+                    break;
+                case BattleEventType.StatusResisted:
+                    _logger.Info(CombatLogTags.Runtime, () => $"{Prefix(battleEvent)} Unit {battleEvent.TargetUnitId.Value} resisted status '{battleEvent.StatusId}' ({battleEvent.StatusPolarity}) from Unit {battleEvent.SourceUnitId.Value}.");
                     break;
                 case BattleEventType.StatusExpired:
                     _logger.Info(CombatLogTags.Runtime, () => $"{Prefix(battleEvent)} Status '{battleEvent.StatusId}' ({battleEvent.StatusPolarity}) expired on Unit {battleEvent.UnitId.Value}.");

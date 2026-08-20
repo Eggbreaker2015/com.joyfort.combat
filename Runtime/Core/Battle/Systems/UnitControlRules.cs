@@ -19,9 +19,29 @@ namespace Combat.Core.Battle
 
         private static bool HasLock(BattleWorld world, EntityId entity, BattleActionLocks flag)
         {
-            return world.UnitActionComponents.TryGet(entity, out UnitActionComponent action)
+            if (world.UnitActionComponents.TryGet(entity, out UnitActionComponent action)
                 && action.IsActive
-                && (action.Locks & flag) == flag;
+                && (action.Locks & flag) == flag)
+            {
+                return true;
+            }
+
+            if (!world.StatusComponents.TryGet(
+                    entity,
+                    out StatusComponent statuses))
+            {
+                return false;
+            }
+
+            for (var i = 0; i < statuses.Statuses.Count; i++)
+            {
+                if ((statuses.Statuses[i].ControlLocks & flag) == flag)
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
     }
 }

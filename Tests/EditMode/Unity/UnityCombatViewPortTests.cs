@@ -1,4 +1,5 @@
 using Combat.Core.Battle;
+using Combat.Foundation.Diagnostics;
 using Combat.Runtime.Display;
 using Combat.Unity.Authoring;
 using Combat.Unity.Display;
@@ -345,6 +346,7 @@ namespace Combat.Tests.Unity
                 Assert.IsNotNull(mageTransform.GetComponent<CombatUnitView>());
                 Assert.IsNotNull(mageTransform.Find("MageVisual"));
                 Assert.IsNull(mageTransform.Find("MeleeVisual"));
+                Assert.AreEqual(Color.white, mageTransform.GetComponent<SpriteRenderer>().color);
 
                 viewPort.DestroyUnit(new UnitId(1));
                 viewPort.CreateUnit(new UnitSpawnViewSnapshot(new UnitId(2), new TeamId(1), "DefaultMelee", new BattleVector2(1f, 0f)));
@@ -634,6 +636,118 @@ namespace Combat.Tests.Unity
         }
 
         [Test]
+        public void ProjectileCategoryAnimationSets_UseDistinctAuthoredSpritesWithoutTeamTint()
+        {
+            var root = new GameObject("CombatViewRoot");
+            SpriteAnimationClipAsset lockedTargetClip = null;
+            SpriteAnimationClipAsset worldTrajectoryClip = null;
+            SpriteAnimationSetAsset lockedTargetSet = null;
+            SpriteAnimationSetAsset worldTrajectorySet = null;
+            try
+            {
+                Sprite lockedTargetFrame = CreateSprite();
+                Sprite worldTrajectoryFrame = CreateSprite();
+                lockedTargetClip = CreateClip(
+                    12f,
+                    loop: true,
+                    SpriteAnimationKey.None,
+                    lockedTargetFrame);
+                worldTrajectoryClip = CreateClip(
+                    12f,
+                    loop: true,
+                    SpriteAnimationKey.None,
+                    worldTrajectoryFrame);
+                lockedTargetSet = CreateSet(
+                    new SpriteAnimationEntry(
+                        SpriteAnimationKey.ProjectileFly,
+                        lockedTargetClip));
+                worldTrajectorySet = CreateSet(
+                    new SpriteAnimationEntry(
+                        SpriteAnimationKey.ProjectileFly,
+                        worldTrajectoryClip));
+
+                var viewPort = new UnityCombatViewPort(
+                    root.transform,
+                    CombatLogger.Disabled,
+                    null,
+                    UnityUnitFacingMode.Rotate2D,
+                    lockedTargetProjectileAnimationSet: lockedTargetSet,
+                    worldTrajectoryProjectileAnimationSet: worldTrajectorySet);
+
+                viewPort.CreateProjectile(new ProjectileViewSnapshot(
+                    new ProjectileId(1),
+                    new TeamId(2),
+                    new UnitId(3),
+                    new BattleVector2(1f, 0f),
+                    ProjectileCategory.LockedTarget));
+                viewPort.CreateProjectile(new ProjectileViewSnapshot(
+                    new ProjectileId(2),
+                    new TeamId(2),
+                    new UnitId(3),
+                    new BattleVector2(2f, 0f),
+                    ProjectileCategory.WorldTrajectory));
+
+                SpriteRenderer lockedTargetRenderer = root.transform
+                    .Find("Projectile_1")
+                    .GetComponent<SpriteRenderer>();
+                SpriteRenderer worldTrajectoryRenderer = root.transform
+                    .Find("Projectile_2")
+                    .GetComponent<SpriteRenderer>();
+                Assert.AreSame(lockedTargetFrame, lockedTargetRenderer.sprite);
+                Assert.AreSame(worldTrajectoryFrame, worldTrajectoryRenderer.sprite);
+                Assert.AreEqual(Color.white, lockedTargetRenderer.color);
+                Assert.AreEqual(Color.white, worldTrajectoryRenderer.color);
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(lockedTargetClip);
+                Object.DestroyImmediate(worldTrajectoryClip);
+                Object.DestroyImmediate(lockedTargetSet);
+                Object.DestroyImmediate(worldTrajectorySet);
+            }
+        }
+
+        [Test]
+        public void ProjectileCategoryAnimationSet_WithoutFlyClipFallsBackToTeamTint()
+        {
+            var root = new GameObject("CombatViewRoot");
+            SpriteAnimationClipAsset idleClip = null;
+            SpriteAnimationSetAsset lockedTargetSet = null;
+            try
+            {
+                idleClip = CreateClip(12f, loop: true, SpriteAnimationKey.None, CreateSprite());
+                lockedTargetSet = CreateSet(
+                    new SpriteAnimationEntry(SpriteAnimationKey.Idle, idleClip));
+                var viewPort = new UnityCombatViewPort(
+                    root.transform,
+                    CombatLogger.Disabled,
+                    null,
+                    UnityUnitFacingMode.Rotate2D,
+                    lockedTargetProjectileAnimationSet: lockedTargetSet);
+
+                viewPort.CreateProjectile(new ProjectileViewSnapshot(
+                    new ProjectileId(1),
+                    new TeamId(2),
+                    new UnitId(3),
+                    new BattleVector2(1f, 0f),
+                    ProjectileCategory.LockedTarget));
+
+                SpriteRenderer renderer = root.transform
+                    .Find("Projectile_1")
+                    .GetComponent<SpriteRenderer>();
+                Assert.IsNotNull(renderer.sprite);
+                Assert.AreEqual(Color.yellow, renderer.color);
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(idleClip);
+                Object.DestroyImmediate(lockedTargetSet);
+            }
+        }
+
+        [Test]
         public void CreateAndFaceUnit_AppliesFacingRotation()
         {
             var root = new GameObject("CombatViewRoot");
@@ -834,6 +948,39 @@ namespace Combat.Tests.Unity
         }
 
         [Test]
+        public void CreateProjectile_UsesCategoryOnlyForPresentationStyle()
+        {
+            var root = new GameObject("CombatViewRoot");
+            try
+            {
+                var viewPort = new UnityCombatViewPort(root.transform);
+                viewPort.CreateProjectile(new ProjectileViewSnapshot(
+                    new ProjectileId(3),
+                    new TeamId(1),
+                    new UnitId(7),
+                    new BattleVector2(1f, 2f),
+                    ProjectileCategory.WorldTrajectory));
+                viewPort.CreateProjectile(new ProjectileViewSnapshot(
+                    new ProjectileId(4),
+                    new TeamId(1),
+                    new UnitId(7),
+                    new BattleVector2(1f, 2f),
+                    ProjectileCategory.LockedTarget));
+
+                Assert.AreEqual(
+                    new Vector3(0.25f, 0.25f, 1f),
+                    root.transform.Find("Projectile_3").localScale);
+                Assert.AreEqual(
+                    new Vector3(0.3f, 0.3f, 1f),
+                    root.transform.Find("Projectile_4").localScale);
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
         public void CreateProjectile_WithDuplicateProjectileId_ReplacesExistingObject()
         {
             var root = new GameObject("CombatViewRoot");
@@ -944,6 +1091,53 @@ namespace Combat.Tests.Unity
                 Assert.AreEqual(new Color(1f, 0.35f, 0.2f, 1f), feedback.GetComponent<SpriteRenderer>().color);
                 Assert.AreEqual(2, CountActiveDirectChildren(root.transform));
                 Assert.AreEqual(Color.red, root.transform.Find("Unit_2").GetComponent<SpriteRenderer>().color);
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(hitClip);
+                Object.DestroyImmediate(feedbackAnimationSet);
+            }
+        }
+
+        [Test]
+        public void PlayHit_AtLowerBattlefieldY_SortsFeedbackInFrontOfTarget()
+        {
+            var root = new GameObject("CombatViewRoot");
+            SpriteAnimationClipAsset hitClip = null;
+            SpriteAnimationSetAsset feedbackAnimationSet = null;
+            try
+            {
+                hitClip = CreateClip(4f, loop: false, SpriteAnimationKey.None, CreateSprite());
+                feedbackAnimationSet = CreateSet(new SpriteAnimationEntry(SpriteAnimationKey.Hit, hitClip));
+                var viewPort = new UnityCombatViewPort(
+                    root.transform,
+                    UnityUnitFacingMode.Rotate2D,
+                    null,
+                    null,
+                    feedbackAnimationSet);
+                viewPort.CreateUnit(new UnitSpawnViewSnapshot(
+                    new UnitId(2),
+                    new TeamId(2),
+                    "target",
+                    new BattleVector2(3f, -1f)));
+
+                viewPort.PlayHit(new DamageViewSnapshot(
+                    new UnitId(1),
+                    new UnitId(2),
+                    7,
+                    BattleEffectSourceKind.Ability,
+                    true,
+                    BattleEffectType.Damage,
+                    "slash",
+                    null,
+                    default,
+                    new string[0]));
+
+                SpriteRenderer targetRenderer = root.transform.Find("Unit_2").GetComponent<SpriteRenderer>();
+                SpriteRenderer feedbackRenderer = root.transform.Find("DamageFeedback_2").GetComponent<SpriteRenderer>();
+                Assert.AreEqual(100, targetRenderer.sortingOrder);
+                Assert.AreEqual(targetRenderer.sortingOrder + 1, feedbackRenderer.sortingOrder);
             }
             finally
             {
@@ -1171,6 +1365,42 @@ namespace Combat.Tests.Unity
                 Assert.AreEqual(new Vector3(6f, 7f, 0f), feedback.position);
                 Assert.AreEqual(new Color(1f, 0.9f, 0.2f, 1f), feedback.GetComponent<SpriteRenderer>().color);
                 Assert.AreEqual(1, CountActiveDirectChildren(root.transform));
+            }
+            finally
+            {
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(projectileHitClip);
+                Object.DestroyImmediate(feedbackAnimationSet);
+            }
+        }
+
+        [Test]
+        public void PlayProjectileHit_AtLowerBattlefieldY_SortsFeedbackInForeground()
+        {
+            var root = new GameObject("CombatViewRoot");
+            SpriteAnimationClipAsset projectileHitClip = null;
+            SpriteAnimationSetAsset feedbackAnimationSet = null;
+            try
+            {
+                projectileHitClip = CreateClip(4f, loop: false, SpriteAnimationKey.None, CreateSprite());
+                feedbackAnimationSet = CreateSet(new SpriteAnimationEntry(SpriteAnimationKey.ProjectileHit, projectileHitClip));
+                var viewPort = new UnityCombatViewPort(
+                    root.transform,
+                    UnityUnitFacingMode.Rotate2D,
+                    null,
+                    null,
+                    feedbackAnimationSet);
+
+                viewPort.PlayProjectileHit(new ProjectileHitViewSnapshot(
+                    new ProjectileId(3),
+                    new UnitId(1),
+                    new UnitId(2),
+                    new BattleVector2(6f, -1f)));
+
+                SpriteRenderer feedbackRenderer = root.transform
+                    .Find("ProjectileHitFeedback_3")
+                    .GetComponent<SpriteRenderer>();
+                Assert.AreEqual(101, feedbackRenderer.sortingOrder);
             }
             finally
             {

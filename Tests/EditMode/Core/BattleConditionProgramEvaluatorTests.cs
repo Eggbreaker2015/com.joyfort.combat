@@ -273,6 +273,66 @@ namespace Combat.Tests.Core
         }
 
         [Test]
+        public void Evaluate_NearbyUnitCount_CountsAliveEnemiesWithinRadius()
+        {
+            var world = new BattleWorld();
+            EntityId source = SpawnCombatant(
+                world,
+                new UnitId(1),
+                new TeamId(1),
+                maxHealth: 10,
+                position: BattleVector2.Zero);
+            EntityId target = SpawnCombatant(
+                world,
+                new UnitId(2),
+                new TeamId(2),
+                maxHealth: 10,
+                position: new BattleVector2(1f, 0f));
+            SpawnCombatant(
+                world,
+                new UnitId(3),
+                new TeamId(2),
+                maxHealth: 10,
+                position: new BattleVector2(2f, 0f));
+            SpawnCombatant(
+                world,
+                new UnitId(4),
+                new TeamId(2),
+                maxHealth: 10,
+                position: new BattleVector2(4f, 0f));
+            SpawnCombatant(
+                world,
+                new UnitId(5),
+                new TeamId(1),
+                maxHealth: 10,
+                position: new BattleVector2(1f, 1f));
+            BattleConditionProgram program = BattleConditionCompiler.Compile(
+                new BattleConditionGroup(
+                    BattleConditionMatchMode.All,
+                    new[]
+                    {
+                        BattleConditionDefinition.Compare(
+                            BattleConditionOperandDefinition.NearbyUnitCount(
+                                BattleConditionSubject.Source,
+                                BattleNearbyUnitTeamFilter.Enemies,
+                                BattleScalar.FromInt(3)),
+                            BattleConditionComparison.GreaterOrEqual,
+                            BattleConditionOperandDefinition.LiteralInt(2))
+                    }));
+            var context = new BattleConditionEvaluationContext(
+                world,
+                new BattleTick(1),
+                owner: source,
+                source: source,
+                target: target,
+                BattleEffectContext.Unknown());
+
+            bool result = BattleConditionProgramEvaluator.Evaluate(program, context);
+
+            Assert.IsTrue(result);
+        }
+
+        [Test]
         public void Evaluate_AnyReturnsTrueWhenOneConditionPasses()
         {
             var world = new BattleWorld();

@@ -1,3 +1,4 @@
+using System;
 using Combat.Core.Battle;
 using Combat.Runtime.Runner;
 
@@ -70,6 +71,31 @@ namespace Combat.Runtime.Display
         public ProjectileId ProjectileId { get; }
     }
 
+    public readonly struct BarrierViewSnapshot
+    {
+        public BarrierViewSnapshot(
+            UnitId sourceUnitId,
+            UnitId targetUnitId,
+            int amount,
+            string barrierStatusId,
+            int remaining)
+        {
+            SourceUnitId = sourceUnitId;
+            TargetUnitId = targetUnitId;
+            Amount = amount;
+            BarrierStatusId = barrierStatusId;
+            Remaining = remaining >= 0
+                ? remaining
+                : throw new ArgumentOutOfRangeException(nameof(remaining));
+        }
+
+        public UnitId SourceUnitId { get; }
+        public UnitId TargetUnitId { get; }
+        public int Amount { get; }
+        public string BarrierStatusId { get; }
+        public int Remaining { get; }
+    }
+
     public interface ICombatViewPort
     {
         void CreateUnit(UnitSpawnViewSnapshot snapshot);
@@ -79,6 +105,7 @@ namespace Combat.Runtime.Display
         void SetUnitVisibility(UnitId unitId, bool isVisible);
         void PlayAction(ActionViewSnapshot snapshot);
         void PlayHit(DamageViewSnapshot snapshot);
+        void PlayBarrier(BarrierViewSnapshot snapshot);
         void PlayHeal(HealingViewSnapshot snapshot);
         void DestroyUnit(UnitId unitId);
         void CreateProjectile(ProjectileViewSnapshot snapshot);

@@ -4,6 +4,12 @@ using System.Collections.ObjectModel;
 
 namespace Combat.Core.Battle
 {
+    public enum ProjectileWallInteraction
+    {
+        Blocked,
+        Ignored
+    }
+
     public enum ProjectileEmitterAnchorMode
     {
         FollowSource,
@@ -25,6 +31,12 @@ namespace Combat.Core.Battle
     public enum ProjectileBehavior
     {
         Linear
+    }
+
+    public enum ProjectileCategory
+    {
+        WorldTrajectory,
+        LockedTarget
     }
 
     public enum ProjectileHitPolicyMode
@@ -162,14 +174,18 @@ namespace Combat.Core.Battle
             float radius,
             float speed,
             int lifetimeTicks,
-            IReadOnlyList<BattleEffectDefinition> impactEffects)
+            IReadOnlyList<BattleEffectDefinition> impactEffects,
+            ProjectileCategory category = ProjectileCategory.WorldTrajectory,
+            ProjectileWallInteraction wallInteraction = ProjectileWallInteraction.Blocked)
             : this(
                 behavior,
                 hitPolicy,
                 BattleScalar.FromFloat(radius),
                 BattleScalar.FromFloat(speed),
                 lifetimeTicks,
-                impactEffects)
+                impactEffects,
+                category,
+                wallInteraction)
         {
         }
 
@@ -179,19 +195,34 @@ namespace Combat.Core.Battle
             BattleScalar radius,
             BattleScalar speed,
             int lifetimeTicks,
-            IReadOnlyList<BattleEffectDefinition> impactEffects)
+            IReadOnlyList<BattleEffectDefinition> impactEffects,
+            ProjectileCategory category = ProjectileCategory.WorldTrajectory,
+            ProjectileWallInteraction wallInteraction = ProjectileWallInteraction.Blocked)
         {
+            Category = ValidateCategory(category);
+            WallInteraction = ValidateWallInteraction(wallInteraction);
             Behavior = behavior;
             HitPolicy = ProjectileHitPolicy.CopyValidated(hitPolicy);
             Radius = radius >= BattleScalar.Zero ? radius : throw new ArgumentOutOfRangeException(nameof(radius));
             Speed = speed >= BattleScalar.Zero ? speed : throw new ArgumentOutOfRangeException(nameof(speed));
             LifetimeTicks = lifetimeTicks > 0 ? lifetimeTicks : throw new ArgumentOutOfRangeException(nameof(lifetimeTicks));
+            if (Category == ProjectileCategory.LockedTarget
+                && (HitPolicy.Mode != ProjectileHitPolicyMode.DestroyOnFirstHit
+                    || Speed <= BattleScalar.Zero))
+            {
+                throw new ArgumentException(
+                    "Locked-target projectiles require DestroyOnFirstHit and a positive speed.",
+                    nameof(category));
+            }
+
             _impactEffects = CopyImpactEffects(impactEffects);
             _readOnlyImpactEffects = new ReadOnlyCollection<BattleEffectDefinition>(_impactEffects);
             _impactEffectData = CreateImpactEffectData(_impactEffects);
             _readOnlyImpactEffectData = new ReadOnlyCollection<BattleEffectData>(_impactEffectData);
         }
 
+        public ProjectileCategory Category { get; }
+        public ProjectileWallInteraction WallInteraction { get; }
         public ProjectileBehavior Behavior { get; }
         public ProjectileHitPolicy HitPolicy { get; }
         public BattleScalar Radius { get; }
@@ -211,7 +242,34 @@ namespace Combat.Core.Battle
                 payload.Radius,
                 payload.Speed,
                 payload.LifetimeTicks,
-                payload.ImpactEffects);
+                payload.ImpactEffects,
+                payload.Category,
+                payload.WallInteraction);
+        }
+
+        private static ProjectileCategory ValidateCategory(ProjectileCategory category)
+        {
+            switch (category)
+            {
+                case ProjectileCategory.WorldTrajectory:
+                case ProjectileCategory.LockedTarget:
+                    return category;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(category));
+            }
+        }
+
+        private static ProjectileWallInteraction ValidateWallInteraction(
+            ProjectileWallInteraction wallInteraction)
+        {
+            switch (wallInteraction)
+            {
+                case ProjectileWallInteraction.Blocked:
+                case ProjectileWallInteraction.Ignored:
+                    return wallInteraction;
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(wallInteraction));
+            }
         }
 
         private static BattleEffectDefinition[] CopyImpactEffects(IReadOnlyList<BattleEffectDefinition> impactEffects)

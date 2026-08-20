@@ -511,6 +511,7 @@ namespace Combat.Unity.Editor
             spawnProperty.FindPropertyRelative("_teamId").intValue = teamId;
             spawnProperty.FindPropertyRelative("_combatant").objectReferenceValue = combatant;
             spawnProperty.FindPropertyRelative("_position").vector2Value = position;
+            spawnProperty.FindPropertyRelative("_currentHealth").intValue = 20;
         }
 
         private static void SetReactionEffect(

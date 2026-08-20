@@ -66,12 +66,17 @@ namespace Combat.Core.Battle
             CombatantSpawnData spawn = command.Spawn;
             EntityId entity = world.CreateEntity();
 
-            world.UnitComponents.Add(entity, new UnitComponent(command.UnitId, spawn.DefinitionId));
+            world.UnitComponents.Add(
+                entity,
+                new UnitComponent(
+                    command.UnitId,
+                    spawn.DefinitionId,
+                    spawn.ControlResistance));
             world.TeamComponents.Add(entity, new TeamComponent(spawn.TeamId));
             world.PositionComponents.Add(entity, new PositionComponent(spawn.Position, spawn.Radius));
             world.FacingComponents.Add(entity, new FacingComponent(BattleVector2.Right));
             world.BaseStatsComponents.Add(entity, new BaseStatsComponent(spawn.BaseStats));
-            world.HealthComponents.Add(entity, new HealthComponent(BattleStatResolver.ResolveMaxHealth(world, entity)));
+            world.HealthComponents.Add(entity, new HealthComponent(spawn.CurrentHealth));
             world.LifeStateComponents.Add(entity, new LifeStateComponent(LifeState.Alive));
             if (spawn.Brain.HasBrain)
             {
@@ -85,6 +90,12 @@ namespace Combat.Core.Battle
             world.TargetingStateComponents.Add(entity, default);
             world.AbilityComponents.Add(entity, CreateAbilityComponent(spawn.BasicAbility, spawn.Abilities));
             world.UnitActionComponents.Add(entity, UnitActionComponent.None);
+            world.UnitOrderComponents.Add(
+                entity,
+                new UnitOrderComponent(
+                    BattleUnitOrder.Automatic(),
+                    revision: 1,
+                    UnitOrderLifecycleState.Active));
 
             events.Write(BattleEvent.UnitSpawned(eventSequence.Next(), tick, command.UnitId, spawn.TeamId, spawn.DefinitionId, spawn.Position, world.FacingComponents.Get(entity).Direction));
         }
@@ -103,6 +114,26 @@ namespace Combat.Core.Battle
             }
 
             ProjectilePayload payload = command.Payload;
+            EntityId lockedTarget = default;
+            UnitId lockedTargetUnitId = default;
+            BattleVector2 lastValidTargetPosition = default;
+            if (payload.Category == ProjectileCategory.LockedTarget)
+            {
+                if (!command.Target.IsValid
+                    || !world.TryGetUnitId(command.Target, out lockedTargetUnitId)
+                    || !world.PositionComponents.TryGet(
+                        command.Target,
+                        out PositionComponent targetPosition)
+                    || !world.TryGetTeamId(command.Target, out TeamId targetTeam)
+                    || targetTeam.Equals(command.TeamId))
+                {
+                    return;
+                }
+
+                lockedTarget = command.Target;
+                lastValidTargetPosition = targetPosition.Position;
+            }
+
             EntityId entity = world.CreateEntity();
             ProjectileId projectileId = world.AllocateProjectileId();
             var component = new ProjectileComponent(
@@ -116,11 +147,23 @@ namespace Combat.Core.Battle
                 payload.Behavior,
                 payload.HitPolicy,
                 payload.ImpactEffectData,
-                command.ActivateOnTick);
+                command.ActivateOnTick,
+                payload.Category,
+                lockedTarget,
+                lockedTargetUnitId,
+                lastValidTargetPosition,
+                payload.WallInteraction);
 
             world.ProjectileComponents.Add(entity, component);
 
-            events.Write(BattleEvent.ProjectileSpawned(eventSequence.Next(), tick, projectileId, command.TeamId, sourceUnitId, command.Position));
+            events.Write(BattleEvent.ProjectileSpawned(
+                eventSequence.Next(),
+                tick,
+                projectileId,
+                command.TeamId,
+                sourceUnitId,
+                command.Position,
+                payload.Category));
         }
 
         private static AbilityComponent CreateAbilityComponent(AbilitySpawnData basicAbility, IReadOnlyList<AbilitySpawnData> abilities)
@@ -141,12 +184,16 @@ namespace Combat.Core.Battle
                 ability.Id,
                 ability.Range,
                 ability.CooldownTicks,
-                0,
+                ability.InitialCooldownTicks,
                 ability.WindupTicks,
                 ability.RecoveryTicks,
                 ability.TargetSelection,
                 ability.EffectFrames,
-                ability.ActionLocks);
+                ability.ActionLocks,
+                ability.ActivationCondition,
+                ability.MaxUsesPerBattle,
+                usesRemaining: null,
+                lineOfSightMode: ability.LineOfSightMode);
         }
     }
 }

@@ -61,6 +61,8 @@ namespace Combat.Runtime.Display
                         return GetPayload<ActionVisualCommandPayload>().Snapshot.SourceUnitId;
                     case VisualCommandType.PlayHit:
                         return GetPayload<DamageViewSnapshot>().SourceUnitId;
+                    case VisualCommandType.PlayBarrier:
+                        return GetPayload<BarrierViewSnapshot>().SourceUnitId;
                     case VisualCommandType.PlayHeal:
                         return GetPayload<HealingViewSnapshot>().SourceUnitId;
                     case VisualCommandType.PlayProjectileHit:
@@ -114,6 +116,8 @@ namespace Combat.Runtime.Display
                         return GetPayload<ActionVisualCommandPayload>().Snapshot.TargetUnitId;
                     case VisualCommandType.PlayHit:
                         return GetPayload<DamageViewSnapshot>().TargetUnitId;
+                    case VisualCommandType.PlayBarrier:
+                        return GetPayload<BarrierViewSnapshot>().TargetUnitId;
                     case VisualCommandType.PlayHeal:
                         return GetPayload<HealingViewSnapshot>().TargetUnitId;
                     case VisualCommandType.PlayProjectileHit:
@@ -206,6 +210,8 @@ namespace Combat.Runtime.Display
                 {
                     case VisualCommandType.PlayHit:
                         return GetPayload<DamageViewSnapshot>().Amount;
+                    case VisualCommandType.PlayBarrier:
+                        return GetPayload<BarrierViewSnapshot>().Amount;
                     case VisualCommandType.PlayHeal:
                         return GetPayload<HealingViewSnapshot>().Amount;
                     default:
@@ -237,6 +243,8 @@ namespace Combat.Runtime.Display
                         return GetPayload<ActionVisualCommandPayload>().Snapshot.SourceUnitId;
                     case VisualCommandType.PlayHit:
                         return GetPayload<DamageViewSnapshot>().SourceUnitId;
+                    case VisualCommandType.PlayBarrier:
+                        return GetPayload<BarrierViewSnapshot>().SourceUnitId;
                     case VisualCommandType.PlayHeal:
                         return GetPayload<HealingViewSnapshot>().SourceUnitId;
                     case VisualCommandType.EndAction:
@@ -268,6 +276,8 @@ namespace Combat.Runtime.Display
                     case VisualCommandType.PlayStatusApplied:
                     case VisualCommandType.PlayStatusExpired:
                         return GetPayload<StatusViewSnapshot>().StatusId;
+                    case VisualCommandType.PlayBarrier:
+                        return GetPayload<BarrierViewSnapshot>().BarrierStatusId;
                     default:
                         return null;
                 }
@@ -470,6 +480,11 @@ namespace Combat.Runtime.Display
         public static VisualCommand PlayHit(DamageViewSnapshot snapshot)
         {
             return new VisualCommand(VisualCommandType.PlayHit, snapshot);
+        }
+
+        public static VisualCommand PlayBarrier(BarrierViewSnapshot snapshot)
+        {
+            return new VisualCommand(VisualCommandType.PlayBarrier, snapshot);
         }
 
         public static VisualCommand PlayHeal(HealingViewSnapshot snapshot)

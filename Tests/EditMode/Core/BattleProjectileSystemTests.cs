@@ -9,6 +9,140 @@ namespace Combat.Tests.Core
     public sealed class BattleProjectileSystemTests
     {
         [Test]
+        public void Run_WorldProjectileStopsAtWallBeforeUnit()
+        {
+            var world = new BattleWorld(BlockingWall(1f));
+            var sequence = new EventSequence();
+            Spawn(world, new UnitId(1), new TeamId(1), BattleVector2.Zero);
+            Spawn(world, new UnitId(2), new TeamId(2), new BattleVector2(2f, 0f));
+            Assert.That(world.TryFindEntity(new UnitId(1), out EntityId source), Is.True);
+            var payload = new ProjectilePayload(
+                ProjectileBehavior.Linear,
+                ProjectileHitPolicy.DestroyOnFirstHit,
+                radius: 0.1f,
+                speed: 3f,
+                lifetimeTicks: 3,
+                impactEffects: new[] { BattleEffectDefinition.Damage(4) });
+            world.CommandBuffer.SpawnProjectile(new SpawnProjectileCommand(
+                source,
+                new TeamId(1),
+                BattleVector2.Zero,
+                new BattleVector2(3f, 0f),
+                payload,
+                new BattleTick(1)));
+            world.FlushSpawnProjectileCommands(
+                new EventBuffer<BattleEvent>(),
+                sequence,
+                new BattleTick(0));
+            var events = new EventBuffer<BattleEvent>();
+
+            ProjectileSystem.Run(
+                world,
+                new CircleProjectileCollisionDetector(),
+                events,
+                sequence,
+                new BattleTick(1));
+
+            Assert.That(world.CommandBuffer.EffectCommands, Is.Empty);
+            Assert.That(world.CommandBuffer.DestroyEntityCommands, Has.Count.EqualTo(1));
+            BattleVector2 stopped =
+                FindEvent(events.AsStream(), BattleEventType.ProjectileMoved).Position;
+            Assert.That(stopped.X, Is.EqualTo(0.8f).Within(0.001f));
+            Assert.That(stopped.Y, Is.EqualTo(0f).Within(0.001f));
+        }
+
+        [Test]
+        public void Run_LockedProjectileIgnoresWallAfterLaunch()
+        {
+            var world = new BattleWorld(BlockingWall(1f));
+            var sequence = new EventSequence();
+            Spawn(world, new UnitId(1), new TeamId(1), BattleVector2.Zero);
+            Spawn(world, new UnitId(2), new TeamId(2), new BattleVector2(2f, 0f));
+            Assert.That(world.TryFindEntity(new UnitId(1), out EntityId source), Is.True);
+            Assert.That(world.TryFindEntity(new UnitId(2), out EntityId target), Is.True);
+            var payload = new ProjectilePayload(
+                ProjectileBehavior.Linear,
+                ProjectileHitPolicy.DestroyOnFirstHit,
+                radius: 0.1f,
+                speed: 2f,
+                lifetimeTicks: 3,
+                impactEffects: new[] { BattleEffectDefinition.Damage(4) },
+                category: ProjectileCategory.LockedTarget);
+            world.CommandBuffer.SpawnProjectile(new SpawnProjectileCommand(
+                source,
+                target,
+                new TeamId(1),
+                BattleVector2.Zero,
+                BattleVector2.Right,
+                payload,
+                new BattleTick(1)));
+            world.FlushSpawnProjectileCommands(
+                new EventBuffer<BattleEvent>(),
+                sequence,
+                new BattleTick(0));
+            var events = new EventBuffer<BattleEvent>();
+
+            ProjectileSystem.Run(
+                world,
+                new CircleProjectileCollisionDetector(),
+                events,
+                sequence,
+                new BattleTick(1));
+            ProjectileSystem.Run(
+                world,
+                new CircleProjectileCollisionDetector(),
+                events,
+                sequence,
+                new BattleTick(2));
+
+            Assert.That(world.CommandBuffer.EffectCommands, Has.Count.EqualTo(1));
+            Assert.That(world.CommandBuffer.DestroyEntityCommands, Has.Count.EqualTo(1));
+        }
+
+        [Test]
+        public void Run_WorldProjectileWithExplicitWallIgnorePassesThroughWall()
+        {
+            var world = new BattleWorld(BlockingWall(1f));
+            var sequence = new EventSequence();
+            Spawn(world, new UnitId(1), new TeamId(1), BattleVector2.Zero);
+            Spawn(world, new UnitId(2), new TeamId(2), new BattleVector2(2f, 0f));
+            Assert.That(world.TryFindEntity(new UnitId(1), out EntityId source), Is.True);
+            var payload = new ProjectilePayload(
+                ProjectileBehavior.Linear,
+                ProjectileHitPolicy.DestroyOnFirstHit,
+                radius: 0.1f,
+                speed: 3f,
+                lifetimeTicks: 3,
+                impactEffects: new[] { BattleEffectDefinition.Damage(4) },
+                wallInteraction: ProjectileWallInteraction.Ignored);
+            world.CommandBuffer.SpawnProjectile(new SpawnProjectileCommand(
+                source,
+                new TeamId(1),
+                BattleVector2.Zero,
+                new BattleVector2(3f, 0f),
+                payload,
+                new BattleTick(1)));
+            world.FlushSpawnProjectileCommands(
+                new EventBuffer<BattleEvent>(),
+                sequence,
+                new BattleTick(0));
+            var events = new EventBuffer<BattleEvent>();
+
+            ProjectileSystem.Run(
+                world,
+                new CircleProjectileCollisionDetector(),
+                events,
+                sequence,
+                new BattleTick(1));
+
+            Assert.That(world.CommandBuffer.EffectCommands, Has.Count.EqualTo(1));
+            Assert.That(
+                FindEvent(events.AsStream(), BattleEventType.ProjectileHit)
+                    .TargetUnitId,
+                Is.EqualTo(new UnitId(2)));
+        }
+
+        [Test]
         public void Run_BeforeActivationDoesNotMoveOrHit()
         {
             BattleWorld world = CreateWorldWithProjectile(new BattleTick(2), out _, out _);
@@ -78,6 +212,222 @@ namespace Combat.Tests.Core
             Assert.AreEqual(new UnitId(2), stream[1].UnitId);
             Assert.AreEqual(new BattleVector2(0.25f, 0f), stream[1].Position);
             Assert.AreEqual(BattleEventType.ProjectileDestroyed, stream[2].Type);
+        }
+
+        [Test]
+        public void Run_LockedProjectileTracksOriginalMovingTargetAndIgnoresInterveningUnit()
+        {
+            var world = new BattleWorld();
+            var spawnEvents = new EventBuffer<BattleEvent>();
+            var sequence = new EventSequence();
+            Spawn(world, new UnitId(1), new TeamId(1), BattleVector2.Zero);
+            Spawn(world, new UnitId(2), new TeamId(2), new BattleVector2(2f, 0f));
+            Spawn(world, new UnitId(3), new TeamId(2), new BattleVector2(1f, 0f));
+            Assert.IsTrue(world.TryFindEntity(new UnitId(1), out EntityId source));
+            Assert.IsTrue(world.TryFindEntity(new UnitId(2), out EntityId target));
+            var payload = new ProjectilePayload(
+                ProjectileBehavior.Linear,
+                ProjectileHitPolicy.DestroyOnFirstHit,
+                radius: 0.1f,
+                speed: 1f,
+                lifetimeTicks: 5,
+                impactEffects: new[] { BattleEffectDefinition.Damage(4) },
+                category: ProjectileCategory.LockedTarget);
+            world.CommandBuffer.SpawnProjectile(new SpawnProjectileCommand(
+                source,
+                target,
+                new TeamId(1),
+                BattleVector2.Zero,
+                BattleVector2.Right,
+                payload,
+                new BattleTick(1)));
+            world.FlushSpawnProjectileCommands(spawnEvents, sequence, new BattleTick(0));
+            var events = new EventBuffer<BattleEvent>();
+
+            ProjectileSystem.Run(
+                world,
+                new CircleProjectileCollisionDetector(),
+                events,
+                sequence,
+                new BattleTick(1));
+            world.PositionComponents.Set(
+                target,
+                new PositionComponent(new BattleVector2(3f, 0f), 0.25f));
+            ProjectileSystem.Run(
+                world,
+                new CircleProjectileCollisionDetector(),
+                events,
+                sequence,
+                new BattleTick(2));
+            ProjectileSystem.Run(
+                world,
+                new CircleProjectileCollisionDetector(),
+                events,
+                sequence,
+                new BattleTick(3));
+
+            Assert.AreEqual(1, world.CommandBuffer.EffectCommands.Count);
+            Assert.AreEqual(target, world.CommandBuffer.EffectCommands[0].Target);
+            Assert.AreEqual(1, CountEvents(
+                events.AsStream(),
+                BattleEventType.ProjectileHit,
+                new ProjectileId(1)));
+            BattleEvent hit = FindEvent(events.AsStream(), BattleEventType.ProjectileHit);
+            Assert.AreEqual(new UnitId(2), hit.TargetUnitId);
+            Assert.AreEqual(new BattleVector2(3f, 0f), hit.Position);
+        }
+
+        [Test]
+        public void Run_LockedProjectileTargetDies_TravelsToLastPositionWithoutImpact()
+        {
+            var world = new BattleWorld();
+            var spawnEvents = new EventBuffer<BattleEvent>();
+            var sequence = new EventSequence();
+            Spawn(world, new UnitId(1), new TeamId(1), BattleVector2.Zero);
+            Spawn(world, new UnitId(2), new TeamId(2), new BattleVector2(2f, 0f));
+            Assert.IsTrue(world.TryFindEntity(new UnitId(1), out EntityId source));
+            Assert.IsTrue(world.TryFindEntity(new UnitId(2), out EntityId target));
+            var payload = new ProjectilePayload(
+                ProjectileBehavior.Linear,
+                ProjectileHitPolicy.DestroyOnFirstHit,
+                radius: 0.1f,
+                speed: 1f,
+                lifetimeTicks: 5,
+                impactEffects: new[] { BattleEffectDefinition.Damage(4) },
+                category: ProjectileCategory.LockedTarget);
+            world.CommandBuffer.SpawnProjectile(new SpawnProjectileCommand(
+                source,
+                target,
+                new TeamId(1),
+                BattleVector2.Zero,
+                BattleVector2.Right,
+                payload,
+                new BattleTick(1)));
+            world.FlushSpawnProjectileCommands(spawnEvents, sequence, new BattleTick(0));
+            var events = new EventBuffer<BattleEvent>();
+
+            ProjectileSystem.Run(
+                world,
+                new CircleProjectileCollisionDetector(),
+                events,
+                sequence,
+                new BattleTick(1));
+            world.PositionComponents.Set(
+                target,
+                new PositionComponent(new BattleVector2(3f, 0f), 0.25f));
+            world.HealthComponents.Set(target, new HealthComponent(0));
+            world.LifeStateComponents.Set(target, new LifeStateComponent(LifeState.Dead));
+            ProjectileSystem.Run(
+                world,
+                new CircleProjectileCollisionDetector(),
+                events,
+                sequence,
+                new BattleTick(2));
+            ProjectileSystem.Run(
+                world,
+                new CircleProjectileCollisionDetector(),
+                events,
+                sequence,
+                new BattleTick(3));
+
+            Assert.AreEqual(0, world.CommandBuffer.EffectCommands.Count);
+            Assert.AreEqual(0, CountEvents(
+                events.AsStream(),
+                BattleEventType.ProjectileHit,
+                new ProjectileId(1)));
+            Assert.AreEqual(1, CountEvents(
+                events.AsStream(),
+                BattleEventType.ProjectileDestroyed,
+                new ProjectileId(1)));
+            BattleEvent finalMove = FindLastEvent(
+                events.AsStream(),
+                BattleEventType.ProjectileMoved);
+            Assert.AreEqual(new BattleVector2(3f, 0f), finalMove.Position);
+        }
+
+        [Test]
+        public void Run_LockedProjectileFinalLifetimeTickSnapsToTargetAndIgnoresCulling()
+        {
+            var world = new BattleWorld();
+            var spawnEvents = new EventBuffer<BattleEvent>();
+            var sequence = new EventSequence();
+            Spawn(world, new UnitId(1), new TeamId(1), BattleVector2.Zero);
+            Spawn(
+                world,
+                new UnitId(2),
+                new TeamId(2),
+                new BattleVector2(5f, 0f));
+            Assert.IsTrue(world.TryFindEntity(
+                new UnitId(1),
+                out EntityId source));
+            Assert.IsTrue(world.TryFindEntity(
+                new UnitId(2),
+                out EntityId target));
+            var payload = new ProjectilePayload(
+                ProjectileBehavior.Linear,
+                ProjectileHitPolicy.DestroyOnFirstHit,
+                radius: 0.1f,
+                speed: 1f,
+                lifetimeTicks: 1,
+                impactEffects: new[] { BattleEffectDefinition.Damage(4) },
+                category: ProjectileCategory.LockedTarget);
+            world.CommandBuffer.SpawnProjectile(new SpawnProjectileCommand(
+                source,
+                target,
+                new TeamId(1),
+                BattleVector2.Zero,
+                BattleVector2.Right,
+                payload,
+                new BattleTick(1)));
+            world.FlushSpawnProjectileCommands(
+                spawnEvents,
+                sequence,
+                new BattleTick(0));
+            var events = new EventBuffer<BattleEvent>();
+
+            ProjectileSystem.Run(
+                world,
+                new CircleProjectileCollisionDetector(),
+                events,
+                sequence,
+                new BattleTick(1),
+                new ProjectileCullingBounds(
+                    BattleVector2.Zero,
+                    new BattleVector2(2f, 2f),
+                    padding: 0f));
+
+            Assert.AreEqual(1, world.CommandBuffer.EffectCommands.Count);
+            Assert.AreEqual(target, world.CommandBuffer.EffectCommands[0].Target);
+            Assert.AreEqual(
+                new BattleVector2(5f, 0f),
+                FindLastEvent(
+                    events.AsStream(),
+                    BattleEventType.ProjectileMoved).Position);
+            Assert.AreEqual(1, CountEvents(
+                events.AsStream(),
+                BattleEventType.ProjectileHit,
+                new ProjectileId(1)));
+            Assert.AreEqual(1, CountEvents(
+                events.AsStream(),
+                BattleEventType.ProjectileDestroyed,
+                new ProjectileId(1)));
+        }
+
+        [Test]
+        public void ProjectileSpawnedEvent_StoresProjectileCategory()
+        {
+            BattleEvent battleEvent = BattleEvent.ProjectileSpawned(
+                sequence: 7,
+                tick: new BattleTick(3),
+                projectileId: new ProjectileId(4),
+                teamId: new TeamId(1),
+                sourceUnitId: new UnitId(2),
+                position: new BattleVector2(5f, 6f),
+                category: ProjectileCategory.LockedTarget);
+
+            Assert.AreEqual(
+                ProjectileCategory.LockedTarget,
+                battleEvent.ProjectileCategory);
         }
 
         [Test]
@@ -640,6 +990,21 @@ namespace Combat.Tests.Core
             return TestCombatants.AbilitySpawn("basic-attack", 1f, 1, 1);
         }
 
+        private static BattleSpatialMapDefinition BlockingWall(float x)
+        {
+            return new BattleSpatialMapDefinition(new[]
+            {
+                new BattleSpatialEntryDefinition(
+                    stableId: 1,
+                    shapeType: BattleSpatialShapeType.Aabb,
+                    center: new BattleVector2(x, 0f),
+                    radius: BattleScalar.Zero,
+                    size: new BattleVector2(0.2f, 2f),
+                    categoryBits: BattleSpatialCategories.Blocking,
+                    maskBits: uint.MaxValue)
+            });
+        }
+
         private static int CountEvents(EventStream<BattleEvent> stream, BattleEventType type, ProjectileId projectileId)
         {
             var count = 0;
@@ -657,6 +1022,22 @@ namespace Combat.Tests.Core
         private static BattleEvent FindEvent(EventStream<BattleEvent> stream, BattleEventType type)
         {
             for (var i = 0; i < stream.Count; i++)
+            {
+                if (stream[i].Type == type)
+                {
+                    return stream[i];
+                }
+            }
+
+            Assert.Fail($"Missing event: {type}.");
+            return default;
+        }
+
+        private static BattleEvent FindLastEvent(
+            EventStream<BattleEvent> stream,
+            BattleEventType type)
+        {
+            for (var i = stream.Count - 1; i >= 0; i--)
             {
                 if (stream[i].Type == type)
                 {

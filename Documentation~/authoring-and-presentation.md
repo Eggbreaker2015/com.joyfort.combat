@@ -14,19 +14,26 @@
 
 | 类型 | 职责 |
 | --- | --- |
-| `BattleScenarioAsset` | TPS、最大时长、初始单位、自动胜负、LocalAvoidance、projectile culling 与可选 spatial map |
+| `BattleScenarioAsset` | TPS、最大时长、初始单位及其显式当前生命、自动胜负、LocalAvoidance、projectile culling 与可选 spatial map |
 | `CombatantConfigAsset` | definition id、基础属性、半径、基础能力、技能列表、AI 和可选目标行为 |
-| `AbilityConfigAsset` | ability id、范围、cooldown、recovery、目标策略、action locks 和有序 effect frames |
-| `StatusConfigAsset` | 生命周期、周期伤害、叠层、modifier、trigger condition 和 reaction effects |
-| `ProjectileConfigAsset` | behavior、hit policy、radius、speed、lifetime 和 impact effects |
+| `AbilityConfigAsset` | ability id、范围、cooldown、recovery、目标策略、action locks、activation condition、每战次数和有序 effect frames |
+| `StatusConfigAsset` | 生命周期、周期伤害、叠层、barrier、targeting override、modifier、trigger condition 和 reaction effects |
+| `ProjectileConfigAsset` | category、behavior、hit policy、radius、speed、lifetime 和 impact effects |
 | `ProjectileEmitterConfigAsset` | anchor、duration、fire interval、pattern、direction mode，并引用 projectile |
-| `AreaEffectConfigAsset` | radius、目标过滤和 child effects；不支持嵌套/递归 AreaEffect |
+| `AreaEffectConfigAsset` | radius、目标过滤、稳定目标上限和 child effects；不支持嵌套/递归 AreaEffect |
 | `BattleSpatialMapAsset` | stable ID、Circle/Aabb、center、尺寸和 category/mask；当前是 dormant infrastructure |
 | `SpriteAnimationClipAsset` | sprite frames、FPS、loop 和 fallback |
 | `SpriteAnimationSetAsset` | animation key 与 ability-specific clip 映射 |
 | `CombatantPresentationCatalogAsset` | combatant definition id 到单位 prefab |
 
 `CombatantConfigAsset.Id` 来自 asset 名称。重命名 asset 会改变运行时 definition id，消费项目应把它视为内容标识迁移。
+
+每个 `SpawnEntry` 必须显式填写 `CurrentHealth`，且范围为 `1..Combatant.MaxHealth`。Core 调用方同样必须明确选择：
+
+- `InitialCombatantSpawn.AtFullHealth(...)`
+- `InitialCombatantSpawn.WithCurrentHealth(..., currentHealth)`
+
+`InitialCombatantSpawn` 不提供公共构造函数，避免调用方因默认满血而丢失跨房生命。converter 和 validator 会拒绝非正数；超过该单位最大生命的值由 Core 构造契约拒绝。
 
 ## 时间和数值转换
 
@@ -87,11 +94,17 @@ TimeSeconds
 
 `WindupSeconds` 可以用于内容表达和迁移，但不能替代 effect frame timing。`ActionLocks` 原样进入 definition、spawn data、runtime state 和 `AbilityStarted` 事实；默认锁为 `Movement | StartAnotherAction`。
 
+`ActivationCondition` 与 status trigger 共用 compiled condition schema，在目标解析后求值。`MaxUsesPerBattle = 0` 表示不限次数；正数只在 action 成功开始时扣除。`AreaEffect.MaxTargets = 0` 表示不限制，正数在 Core 的稳定候选顺序上截断。
+
+## Initial Spawn Authoring
+
+`BattleScenarioAsset.SpawnEntry.InitialSkillCooldownSeconds` 是非负有限秒值，在 converter 边界按场景 TPS 转为整数 Tick，并沿 `InitialCombatantSpawn -> AbilitySpawnData -> AbilityState` 写入所有非基础技能的初始冷却。基础能力始终从零冷却开始。该字段只改变首次技能就绪时间，不改变后续技能冷却、能力顺序、系统 phase 或 flush 边界；零值保持旧内容行为。
+
 ## Projectile Authoring
 
 Projectile 与 emitter 所有权分离：
 
-- `ProjectileConfigAsset` 拥有运动、命中、半径、速度、生命周期和 impact effects。
+- `ProjectileConfigAsset` 拥有类别、运动、命中、半径、速度、生命周期和 impact effects。
 - `ProjectileEmitterConfigAsset` 只拥有发射时机、位置、pattern、初始方向并引用 projectile。
 - 同一个 projectile asset 可以被多个 emitter 复用。
 
@@ -100,11 +113,19 @@ Projectile 与 emitter 所有权分离：
 - `DestroyOnFirstHit`
 - `Pierce(maxHitCount)`，要求 `maxHitCount >= 2`
 
+Category 与墙体：
+
+- `WorldTrajectory` 保持线性世界轨迹、连续 sweep、culling 与有限穿透，并默认使用 `ProjectileWallInteraction.Blocked`。
+- `LockedTarget` 只允许 `Single + TargetDirection + DestroyOnFirstHit`。Converter 与 Validator 都拒绝非法组合。
+- `ProjectileWallInteraction.Ignored` 必须显式 author；显示层不能据视觉轨迹决定穿墙。
+
+`AbilityConfigAsset.LineOfSightMode` 的安全默认值是 `Required`。只有抛射、落雷等明确不要求直视的 `CurrentEnemyTarget` 能力使用 `Ignored`；该字段只约束动作开始，动作开始后的 release 不追加 LOS 取消。
+
 payload 在转换期编译为不可变 `ProjectilePayload`，进入 emitter/runtime data 的是编译快照，不改变 authoring 所有权。
 
 ## Status 与 Condition Authoring
 
-`StatusConfigAsset` 同时配置生命周期、叠层、modifier 和 trigger。Trigger condition 使用一层 `All / Any`，每个比较项由左右 operand 与 comparison 组成；operand/filter 通过 `[SerializeReference]` 多态 concrete config 表达。
+`StatusConfigAsset` 同时配置生命周期、叠层、可选 barrier、targeting override、modifier 和 trigger。Barrier status 要求 `MaxStacks = 1`；`ForceSource` targeting override 使用显式 priority。Trigger 与 ability activation condition 都使用一层 `All / Any`，每个比较项由左右 operand 与 comparison 组成；operand/filter 通过 `[SerializeReference]` 多态 concrete config 表达。
 
 converter 把 authoring object graph 编译为不可变 `BattleConditionProgram`，runtime 不解释 Unity managed-reference object tree。详细合同见：
 
@@ -117,7 +138,8 @@ converter 把 authoring object graph 编译为不可变 `BattleConditionProgram`
 
 - 缺失引用、重复 id、非法秒制/数值字段。
 - ability effect frame、action locks 和目标上下文。
-- status stack、modifier 冲突、trigger condition 编译。
+- ability activation condition、每战次数与 AreaEffect 目标上限。
+- status stack、barrier、targeting override、modifier 冲突、trigger condition 编译。
 - projectile behavior/hit policy、emitter 引用和 impact effects。
 - AreaEffect 递归、半径、filter 和 child scope。
 - culling bounds 与 spatial map 数值域。
@@ -161,10 +183,11 @@ flowchart LR
 | `AbilityReleased` | 不生成默认显示命令；后续 effect facts 驱动反馈 |
 | `AbilityEnded` | Runtime-only `EndAction`，用于解除显示通道锁 |
 | `DamageApplied` | `PlayHit(DamageViewSnapshot)` |
+| `DamageAbsorbed` | `PlayBarrier(BarrierViewSnapshot)` |
 | `HealingApplied` | `PlayHeal(HealingViewSnapshot)` |
 | `StatusApplied` / `StatusExpired` | `PlayStatusApplied` / `PlayStatusExpired` |
 | `UnitDied` | `DestroyUnit(UnitId)` |
-| `ProjectileSpawned` | `CreateProjectile(ProjectileViewSnapshot)` |
+| `ProjectileSpawned` | `CreateProjectile(ProjectileViewSnapshot)`，原样携带 `ProjectileCategory` |
 | `ProjectileMoved` | `MoveProjectile(ProjectileId, BattleVector2)` |
 | `ProjectileHit` | `PlayProjectileHit(ProjectileHitViewSnapshot)` |
 | `ProjectileDestroyed` | `DestroyProjectile(ProjectileId)` |
@@ -200,6 +223,7 @@ flowchart LR
 - `SideScrollerFlip`：按 facing.x 左右翻转。
 
 Projectile 当前事件没有 velocity/facing。如果表现需要弹道朝向，应扩展 Core event / Runtime snapshot，再由 Unity 显示；不能根据上一帧显示位置猜测规则方向。
+`ProjectileViewSnapshot.Category` 只允许选择显示尺寸、颜色或动画资源，不能改变 Core 轨迹、目标或命中结果。
 
 ## 消费项目组合
 
@@ -213,3 +237,5 @@ Projectile 当前事件没有 velocity/facing。如果表现需要弹道朝向�
 6. `ICombatViewPort` 实现
 
 玩法层只读取复制后的 `BattleEvent`、`BattleResult` 和只读 snapshot；UI 只读取玩法 read model。不要让 UI、场景或容器直接扫描 `BattleWorld`。
+
+`BattleInstance` 本身实现 `IBattleRuntimeSnapshotSource`，Unity viewport 或消费项目 observer 可以直接依赖该 interface。不要通过 Runtime 入口取得 `BattleSimulation` 再向外传递。

@@ -16,7 +16,11 @@ namespace Combat.Core.Battle
         private readonly BattleEffectDefinition[] _effects;
         private readonly ReadOnlyCollection<BattleEffectDefinition> _readOnlyEffects;
 
-        public AreaEffectDefinition(BattleScalar radius, AreaEffectTargetFilter targetFilter, IReadOnlyList<BattleEffectDefinition> effects)
+        public AreaEffectDefinition(
+            BattleScalar radius,
+            AreaEffectTargetFilter targetFilter,
+            IReadOnlyList<BattleEffectDefinition> effects,
+            int maxTargets = 0)
         {
             if (radius <= BattleScalar.Zero)
             {
@@ -25,12 +29,17 @@ namespace Combat.Core.Battle
 
             Radius = radius;
             TargetFilter = ValidateTargetFilter(targetFilter);
+            MaxTargets = maxTargets >= 0
+                ? maxTargets
+                : throw new ArgumentOutOfRangeException(nameof(maxTargets));
             _effects = CopyEffects(effects);
             _readOnlyEffects = new ReadOnlyCollection<BattleEffectDefinition>(_effects);
         }
 
         public BattleScalar Radius { get; }
         public AreaEffectTargetFilter TargetFilter { get; }
+        public int MaxTargets { get; }
+        public bool HasTargetLimit => MaxTargets > 0;
         public IReadOnlyList<BattleEffectDefinition> Effects => _readOnlyEffects;
 
         internal static AreaEffectDefinition CopyValidated(AreaEffectDefinition areaEffect)
@@ -40,7 +49,11 @@ namespace Combat.Core.Battle
                 throw new ArgumentNullException(nameof(areaEffect));
             }
 
-            return new AreaEffectDefinition(areaEffect.Radius, areaEffect.TargetFilter, areaEffect.Effects);
+            return new AreaEffectDefinition(
+                areaEffect.Radius,
+                areaEffect.TargetFilter,
+                areaEffect.Effects,
+                areaEffect.MaxTargets);
         }
 
         private static AreaEffectTargetFilter ValidateTargetFilter(AreaEffectTargetFilter targetFilter)

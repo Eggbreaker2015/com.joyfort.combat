@@ -146,13 +146,31 @@ namespace Combat.Core.Battle
         {
         }
 
-        public StatusInstance(StatusRuntimeDefinition definition, EntityId source, int durationRemainingTicks, int ticksUntilNextPeriodicEffect, int stackCount)
+        public StatusInstance(
+            StatusRuntimeDefinition definition,
+            EntityId source,
+            int durationRemainingTicks,
+            int ticksUntilNextPeriodicEffect,
+            int stackCount,
+            int? barrierRemaining = null,
+            int? barrierMaximum = null)
         {
             Definition = definition;
             Source = source.IsValid ? source : throw new ArgumentException("Status source must be valid.", nameof(source));
             DurationRemainingTicks = durationRemainingTicks > 0 ? durationRemainingTicks : throw new ArgumentOutOfRangeException(nameof(durationRemainingTicks));
             TicksUntilNextPeriodicEffect = ticksUntilNextPeriodicEffect > 0 ? ticksUntilNextPeriodicEffect : throw new ArgumentOutOfRangeException(nameof(ticksUntilNextPeriodicEffect));
             StackCount = stackCount > 0 && stackCount <= definition.MaxStacks ? stackCount : throw new ArgumentOutOfRangeException(nameof(stackCount));
+            int initialBarrierMaximum = barrierMaximum
+                ?? definition.BarrierCapacity;
+            BarrierMaximum = initialBarrierMaximum >= 0
+                ? initialBarrierMaximum
+                : throw new ArgumentOutOfRangeException(nameof(barrierMaximum));
+            int initialBarrier = barrierRemaining
+                ?? Math.Min(definition.BarrierCapacity, BarrierMaximum);
+            BarrierRemaining = initialBarrier >= 0
+                && initialBarrier <= BarrierMaximum
+                ? initialBarrier
+                : throw new ArgumentOutOfRangeException(nameof(barrierRemaining));
         }
 
         public StatusInstance(
@@ -209,17 +227,58 @@ namespace Combat.Core.Battle
         public int StackCount { get; }
         public int MaxStacks => Definition.MaxStacks;
         public StatusStackPolicy StackPolicy => Definition.StackPolicy;
+        public int BarrierCapacity => Definition.BarrierCapacity;
+        public int BarrierRemaining { get; }
+        public int BarrierMaximum { get; }
+        public bool HasBarrier => BarrierCapacity > 0;
+        public StatusTargetingOverride TargetingOverride => Definition.TargetingOverride;
+        public int TargetingPriority => Definition.TargetingPriority;
+        public int BarrierMaximumBasisPoints =>
+            Definition.BarrierMaximumBasisPoints;
+        public BattleScalar Potency => Definition.Potency;
+        public StatusControlEffect ControlEffect => Definition.ControlEffect;
+        public StatusControlCategory ControlCategory =>
+            Definition.ControlCategory;
+        public BattleActionLocks ControlLocks => Definition.ControlLocks;
+        public int ControlProtectionTicks =>
+            Definition.ControlProtectionTicks;
         public IReadOnlyList<BattleModifierInstance> Modifiers => Definition.Modifiers;
         public IReadOnlyList<BattleTriggerInstance> Triggers => Definition.Triggers;
 
         public StatusInstance WithTiming(int durationRemainingTicks, int ticksUntilNextPeriodicEffect)
         {
-            return new StatusInstance(Definition, Source, durationRemainingTicks, ticksUntilNextPeriodicEffect, StackCount);
+            return new StatusInstance(
+                Definition,
+                Source,
+                durationRemainingTicks,
+                ticksUntilNextPeriodicEffect,
+                StackCount,
+                BarrierRemaining,
+                BarrierMaximum);
         }
 
         public StatusInstance WithStackCount(int stackCount)
         {
-            return new StatusInstance(Definition, Source, DurationRemainingTicks, TicksUntilNextPeriodicEffect, stackCount);
+            return new StatusInstance(
+                Definition,
+                Source,
+                DurationRemainingTicks,
+                TicksUntilNextPeriodicEffect,
+                stackCount,
+                BarrierRemaining,
+                BarrierMaximum);
+        }
+
+        public StatusInstance WithBarrierRemaining(int barrierRemaining)
+        {
+            return new StatusInstance(
+                Definition,
+                Source,
+                DurationRemainingTicks,
+                TicksUntilNextPeriodicEffect,
+                StackCount,
+                barrierRemaining,
+                BarrierMaximum);
         }
     }
 
@@ -229,6 +288,19 @@ namespace Combat.Core.Battle
         private readonly ReadOnlyCollection<StatusInstance> _readOnlyStatuses;
 
         public StatusComponent(IReadOnlyList<StatusInstance> statuses)
+            : this(
+                statuses,
+                controlProtectionRemainingTicks: 0,
+                controlResistanceApplications: 0,
+                controlResistanceRemainingTicks: 0)
+        {
+        }
+
+        public StatusComponent(
+            IReadOnlyList<StatusInstance> statuses,
+            int controlProtectionRemainingTicks,
+            int controlResistanceApplications,
+            int controlResistanceRemainingTicks)
         {
             if (statuses == null)
             {
@@ -239,19 +311,66 @@ namespace Combat.Core.Battle
             for (var i = 0; i < statuses.Count; i++)
             {
                 StatusInstance status = statuses[i];
-                _statuses[i] = new StatusInstance(status.Definition, status.Source, status.DurationRemainingTicks, status.TicksUntilNextPeriodicEffect, status.StackCount);
+                _statuses[i] = new StatusInstance(
+                    status.Definition,
+                    status.Source,
+                    status.DurationRemainingTicks,
+                    status.TicksUntilNextPeriodicEffect,
+                    status.StackCount,
+                    status.BarrierRemaining,
+                    status.BarrierMaximum);
             }
 
             _readOnlyStatuses = new ReadOnlyCollection<StatusInstance>(_statuses);
+            ControlProtectionRemainingTicks =
+                controlProtectionRemainingTicks >= 0
+                    ? controlProtectionRemainingTicks
+                    : throw new ArgumentOutOfRangeException(
+                        nameof(controlProtectionRemainingTicks));
+            ControlResistanceApplications =
+                controlResistanceApplications >= 0
+                    ? controlResistanceApplications
+                    : throw new ArgumentOutOfRangeException(
+                        nameof(controlResistanceApplications));
+            ControlResistanceRemainingTicks =
+                controlResistanceRemainingTicks >= 0
+                    ? controlResistanceRemainingTicks
+                    : throw new ArgumentOutOfRangeException(
+                        nameof(controlResistanceRemainingTicks));
+            if (ControlResistanceRemainingTicks == 0
+                && ControlResistanceApplications != 0)
+            {
+                throw new ArgumentException(
+                    "Control resistance applications require an active window.");
+            }
         }
 
         public IReadOnlyList<StatusInstance> Statuses => _readOnlyStatuses ?? EmptyStatuses;
+        public int ControlProtectionRemainingTicks { get; }
+        public int ControlResistanceApplications { get; }
+        public int ControlResistanceRemainingTicks { get; }
 
         private static readonly ReadOnlyCollection<StatusInstance> EmptyStatuses = new ReadOnlyCollection<StatusInstance>(Array.Empty<StatusInstance>());
 
         public StatusComponent WithStatuses(IReadOnlyList<StatusInstance> statuses)
         {
-            return new StatusComponent(statuses);
+            return new StatusComponent(
+                statuses,
+                ControlProtectionRemainingTicks,
+                ControlResistanceApplications,
+                ControlResistanceRemainingTicks);
+        }
+
+        public StatusComponent WithControlState(
+            int controlProtectionRemainingTicks,
+            int controlResistanceApplications,
+            int controlResistanceRemainingTicks)
+        {
+            return new StatusComponent(
+                Statuses,
+                controlProtectionRemainingTicks,
+                controlResistanceApplications,
+                controlResistanceRemainingTicks);
         }
     }
 }

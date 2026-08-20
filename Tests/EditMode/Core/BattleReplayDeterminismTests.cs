@@ -104,8 +104,8 @@ namespace Combat.Tests.Core
                 maxTicks: 64,
                 initialSpawns: new[]
                 {
-                    new InitialCombatantSpawn(new TeamId(1), caster, new BattleVector2(0f, 0f)),
-                    new InitialCombatantSpawn(new TeamId(2), target, new BattleVector2(4f, 0f))
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(1), caster, new BattleVector2(0f, 0f)),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(2), target, new BattleVector2(4f, 0f))
                 });
         }
     }

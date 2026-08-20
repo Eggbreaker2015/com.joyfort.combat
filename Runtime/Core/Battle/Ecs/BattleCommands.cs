@@ -17,8 +17,14 @@ namespace Combat.Core.Battle
     internal readonly struct SpawnProjectileCommand
     {
         public SpawnProjectileCommand(EntityId source, TeamId teamId, BattleVector2 position, BattleVector2 velocity, ProjectilePayload payload, BattleTick activateOnTick)
+            : this(source, default, teamId, position, velocity, payload, activateOnTick)
+        {
+        }
+
+        public SpawnProjectileCommand(EntityId source, EntityId target, TeamId teamId, BattleVector2 position, BattleVector2 velocity, ProjectilePayload payload, BattleTick activateOnTick)
         {
             Source = source;
+            Target = target;
             TeamId = teamId;
             Position = position;
             Velocity = velocity;
@@ -27,6 +33,7 @@ namespace Combat.Core.Battle
         }
 
         public EntityId Source { get; }
+        public EntityId Target { get; }
         public TeamId TeamId { get; }
         public BattleVector2 Position { get; }
         public BattleVector2 Velocity { get; }

@@ -143,8 +143,8 @@ namespace Combat.Tests.Core
             CombatantDefinition enemy = TestCombatants.Create("enemy", maxHealth: 30, moveSpeed: 0f, attackRange: 1f, attackDamage: 5, attackCooldownTicks: 1);
             var simulation = new BattleSimulation(new BattleConfig(10, 20, new[]
             {
-                new InitialCombatantSpawn(new TeamId(1), healer, new BattleVector2(0f, 0f)),
-                new InitialCombatantSpawn(new TeamId(2), enemy, new BattleVector2(1f, 0f))
+                InitialCombatantSpawn.AtFullHealth(new TeamId(1), healer, new BattleVector2(0f, 0f)),
+                InitialCombatantSpawn.AtFullHealth(new TeamId(2), enemy, new BattleVector2(1f, 0f))
             }));
 
             simulation.Step(BattleInputFrame.Empty);
@@ -159,6 +159,96 @@ namespace Combat.Tests.Core
             Assert.AreEqual(4, heal.Amount);
         }
 
+        [Test]
+        public void HoldLocomotionWithAutomaticEngagement_HealsWithoutMoving()
+        {
+            AbilityDefinition mend = TestCombatants.Ability(
+                "mend",
+                range: 5f,
+                cooldownTicks: 1,
+                effects: new[]
+                {
+                    BattleEffectDefinition.Heal(4)
+                },
+                targetSelection:
+                    AbilityTargetSelection.LowestHealthAlly);
+            CombatantDefinition healer = TestCombatants.Create(
+                "healer",
+                maxHealth: 20,
+                moveSpeed: 10f,
+                attackRange: 1f,
+                attackDamage: 0,
+                attackCooldownTicks: 5,
+                abilities: new[] { mend });
+            CombatantDefinition ally = TestCombatants.Create(
+                "ally",
+                maxHealth: 20,
+                moveSpeed: 0f,
+                attackRange: 1f,
+                attackDamage: 0,
+                attackCooldownTicks: 5);
+            CombatantDefinition enemy = TestCombatants.Create(
+                "enemy",
+                maxHealth: 20,
+                moveSpeed: 0f,
+                attackRange: 1f,
+                attackDamage: 0,
+                attackCooldownTicks: 5);
+            var simulation = new BattleSimulation(new BattleConfig(
+                ticksPerSecond: 10,
+                maxTicks: 20,
+                initialSpawns: new[]
+                {
+                    InitialCombatantSpawn.AtFullHealth(
+                        new TeamId(1),
+                        healer,
+                        BattleVector2.Zero),
+                    InitialCombatantSpawn.WithCurrentHealth(
+                        new TeamId(1),
+                        ally,
+                        new BattleVector2(1f, 0f),
+                        currentHealth: 10),
+                    InitialCombatantSpawn.AtFullHealth(
+                        new TeamId(2),
+                        enemy,
+                        new BattleVector2(10f, 0f))
+                },
+                projectileCullingBounds: default,
+                automaticVictoryEnabled: false,
+                spatialMap: BattleSpatialMapDefinition.Empty));
+            var holdAndSupport = new BattleInputFrame(new[]
+            {
+                BattleInputCommand.SetUnitOrder(
+                    new UnitId(1),
+                    BattleUnitOrder.Hold(
+                        BattleUnitEngagementMode.Automatic),
+                    BattleActionInterruptionMode.Preserve)
+            });
+            var healed = false;
+
+            for (var tick = 0; tick < 4; tick++)
+            {
+                simulation.Step(
+                    tick == 0
+                        ? holdAndSupport
+                        : BattleInputFrame.Empty);
+                Assert.IsTrue(
+                    simulation.TryGetUnitRuntimeSnapshot(
+                        new UnitId(1),
+                        out UnitRuntimeSnapshot snapshot));
+                Assert.That(
+                    snapshot.Position,
+                    Is.EqualTo(BattleVector2.Zero));
+                healed |= CountEvents(
+                    simulation,
+                    BattleEventType.HealingApplied) > 0;
+            }
+
+            Assert.IsTrue(
+                healed,
+                "Hold + Automatic should complete support actions without movement.");
+        }
+
         private static BattleSimulation CreateDuel(CombatantDefinition attacker, CombatantDefinition defender)
         {
             return new BattleSimulation(new BattleConfig(
@@ -166,8 +256,8 @@ namespace Combat.Tests.Core
                 maxTicks: 10,
                 initialSpawns: new[]
                 {
-                    new InitialCombatantSpawn(new TeamId(1), attacker, new BattleVector2(0f, 0f)),
-                    new InitialCombatantSpawn(new TeamId(2), defender, new BattleVector2(1f, 0f))
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(1), attacker, new BattleVector2(0f, 0f)),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(2), defender, new BattleVector2(1f, 0f))
                 }));
         }
 

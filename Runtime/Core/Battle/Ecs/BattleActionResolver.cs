@@ -61,7 +61,7 @@ namespace Combat.Core.Battle
             BattleEffectSourceKind sourceKind = command.AbilityIndex == AbilityComponent.BasicAbilityIndex
                 ? BattleEffectSourceKind.BasicAbility
                 : BattleEffectSourceKind.Ability;
-            if (ability.CooldownRemainingTicks > 0)
+            if (ability.CooldownRemainingTicks > 0 || !ability.HasUsesRemaining)
             {
                 return;
             }
@@ -71,11 +71,22 @@ namespace Combat.Core.Battle
                 return;
             }
 
+            if (!AbilityActivationRules.IsSatisfied(world, tick, command.Source, command.Target, ability))
+            {
+                return;
+            }
+
             int nextCooldown = ability.CooldownTicks > 0 ? ability.CooldownTicks - 1 : 0;
             BattleTick releaseTick = new BattleTick(tick.Value + GetFirstEffectFrameOffset(ability));
             BattleTick endTick = new BattleTick(tick.Value + GetLastEffectFrameOffset(ability) + ability.RecoveryTicks);
             BattleActionLocks locks = ability.ActionLocks;
-            world.AbilityComponents.Set(command.Source, abilities.WithAbilityCooldownRemainingTicks(command.AbilityIndex, nextCooldown));
+            AbilityComponent updatedAbilities = abilities.WithAbilityCooldownRemainingTicks(command.AbilityIndex, nextCooldown);
+            if (ability.HasUseLimit)
+            {
+                updatedAbilities = updatedAbilities.WithAbilityUsesRemaining(command.AbilityIndex, ability.UsesRemaining - 1);
+            }
+
+            world.AbilityComponents.Set(command.Source, updatedAbilities);
             world.UnitActionComponents.Set(
                 command.Source,
                 UnitActionComponent.Ability(

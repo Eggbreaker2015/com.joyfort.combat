@@ -49,7 +49,7 @@ namespace Combat.Unity.Demo
                     _feedbackAnimationSet,
                     enableRuntimeObserver: _enableRuntimeObserver),
                 (viewPort, instance) =>
-                    ((UnityCombatViewPort)viewPort).SetRuntimeSnapshotSource(instance.Simulation),
+                    ((UnityCombatViewPort)viewPort).SetRuntimeSnapshotSource(instance),
                 destroyRoot: null);
         }
 

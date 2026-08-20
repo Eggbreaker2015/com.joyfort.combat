@@ -17,7 +17,7 @@ namespace Combat.Tests.Runtime
 
             Assert.That(result.IsFinished, Is.True);
             Assert.That(result.WinningTeamId, Is.EqualTo(new TeamId(1)));
-            Assert.That(instance.Simulation.CurrentTick.Value, Is.LessThanOrEqualTo(10));
+            Assert.That(instance.CurrentTick.Value, Is.LessThanOrEqualTo(10));
         }
 
         [Test]
@@ -28,7 +28,7 @@ namespace Combat.Tests.Runtime
             BattleResult result = HeadlessBattleRunner.RunToEnd(instance, maxTicks: 3);
 
             Assert.That(result.IsFinished, Is.False);
-            Assert.That(instance.Simulation.CurrentTick.Value, Is.EqualTo(3));
+            Assert.That(instance.CurrentTick.Value, Is.EqualTo(3));
         }
 
         [Test]
@@ -50,8 +50,8 @@ namespace Combat.Tests.Runtime
                 "headless-defender", 1, 0f, 2f, 0, 1);
             return new BattleConfig(10, 20, new[]
             {
-                new InitialCombatantSpawn(new TeamId(1), attacker, BattleVector2.Zero),
-                new InitialCombatantSpawn(
+                InitialCombatantSpawn.AtFullHealth(new TeamId(1), attacker, BattleVector2.Zero),
+                InitialCombatantSpawn.AtFullHealth(
                     new TeamId(2), defender, new BattleVector2(1f, 0f))
             });
         }
@@ -65,9 +65,9 @@ namespace Combat.Tests.Runtime
                 maxTicks,
                 new[]
                 {
-                    new InitialCombatantSpawn(
+                    InitialCombatantSpawn.AtFullHealth(
                         new TeamId(1), passive, BattleVector2.Zero),
-                    new InitialCombatantSpawn(
+                    InitialCombatantSpawn.AtFullHealth(
                         new TeamId(2), passive, new BattleVector2(10f, 0f))
                 },
                 default,

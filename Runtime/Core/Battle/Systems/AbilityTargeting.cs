@@ -22,9 +22,14 @@ namespace Combat.Core.Battle
                     }
 
                     target = enemyTarget.Entity;
-                    return IsInRange(sourcePosition.Position, enemyTarget.Position, ability.Range);
+                    return IsInRange(sourcePosition.Position, enemyTarget.Position, ability.Range)
+                        && HasRequiredInitialLineOfSight(
+                            world,
+                            sourcePosition.Position,
+                            enemyTarget.Position,
+                            ability);
                 case AbilityTargetSelection.LowestHealthAlly:
-                    if (!BattleUnitQuery.TrySelectLowestHealthInRadius(
+                    if (!BattleUnitQuery.TrySelectMostWoundedInRadius(
                         world,
                         sourceTeamId,
                         BattleTargetTeamFilter.Allies,
@@ -45,7 +50,12 @@ namespace Combat.Core.Battle
             }
         }
 
-        public static bool IsValidExplicitTarget(BattleWorld world, EntityId source, EntityId target, AbilityState ability)
+        public static bool IsValidExplicitTarget(
+            BattleWorld world,
+            EntityId source,
+            EntityId target,
+            AbilityState ability,
+            bool requireInitialLineOfSight = true)
         {
             if (!world.IsAliveUnit(source)
                 || !world.TryGetTeamId(source, out TeamId sourceTeamId)
@@ -59,10 +69,16 @@ namespace Combat.Core.Battle
             switch (ability.TargetSelection)
             {
                 case AbilityTargetSelection.CurrentEnemyTarget:
-                    return BattleUnitQuery.IsTeamAllowed(sourceTeamId, targetUnit.TeamId, BattleTargetTeamFilter.Enemies);
+                    return BattleUnitQuery.IsTeamAllowed(sourceTeamId, targetUnit.TeamId, BattleTargetTeamFilter.Enemies)
+                        && (!requireInitialLineOfSight
+                            || HasRequiredInitialLineOfSight(
+                                world,
+                                sourcePosition.Position,
+                                targetUnit.Position,
+                                ability));
                 case AbilityTargetSelection.LowestHealthAlly:
                     return BattleUnitQuery.IsTeamAllowed(sourceTeamId, targetUnit.TeamId, BattleTargetTeamFilter.Allies)
-                        && BattleUnitQuery.TrySelectLowestHealthInRadius(
+                        && BattleUnitQuery.TrySelectMostWoundedInRadius(
                             world,
                             sourceTeamId,
                             BattleTargetTeamFilter.Allies,
@@ -97,6 +113,19 @@ namespace Combat.Core.Battle
         private static bool IsInRange(BattleVector2 source, BattleVector2 target, BattleScalar range)
         {
             return BattleVector2.DistanceScalar(source, target) <= range;
+        }
+
+        internal static bool HasRequiredInitialLineOfSight(
+            BattleWorld world,
+            BattleVector2 source,
+            BattleVector2 target,
+            AbilityState ability)
+        {
+            return ability.LineOfSightMode == AbilityLineOfSightMode.Ignored
+                || BattleStaticSpatialQuery.HasLineOfSight(
+                    world.SpatialMap,
+                    source,
+                    target);
         }
     }
 }

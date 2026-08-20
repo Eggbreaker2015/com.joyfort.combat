@@ -118,6 +118,11 @@ namespace Combat.Core.Battle
                         return BattleConditionOperandData.StatValue(statValue.Subject, statValue.Stat);
                     case BattleDistanceBetweenConditionOperandDefinition distanceBetween:
                         return BattleConditionOperandData.DistanceBetween(distanceBetween.Subject, distanceBetween.OtherSubject);
+                    case BattleNearbyUnitCountConditionOperandDefinition nearbyUnitCount:
+                        return BattleConditionOperandData.NearbyUnitCount(
+                            nearbyUnitCount.Subject,
+                            nearbyUnitCount.TeamFilter,
+                            nearbyUnitCount.Radius);
                     default:
                         throw new ArgumentOutOfRangeException(nameof(operand), operand.Kind, "Unsupported battle condition operand kind.");
                 }

@@ -42,6 +42,9 @@ namespace Combat.Tests.Core
             Assert.Throws<ArgumentOutOfRangeException>(() => new ProjectilePayload(ProjectileBehavior.Linear, ProjectileHitPolicy.DestroyOnFirstHit, radius: 0.1f, speed: 1f, lifetimeTicks: 0, effects));
             Assert.Throws<ArgumentNullException>(() => new ProjectilePayload(ProjectileBehavior.Linear, ProjectileHitPolicy.DestroyOnFirstHit, radius: 0.1f, speed: 1f, lifetimeTicks: 3, impactEffects: null));
             Assert.Throws<ArgumentNullException>(() => new ProjectilePayload(ProjectileBehavior.Linear, ProjectileHitPolicy.DestroyOnFirstHit, radius: 0.1f, speed: 1f, lifetimeTicks: 3, impactEffects: new BattleEffectDefinition[] { null }));
+            Assert.Throws<ArgumentOutOfRangeException>(() => new ProjectilePayload(ProjectileBehavior.Linear, ProjectileHitPolicy.DestroyOnFirstHit, radius: 0.1f, speed: 1f, lifetimeTicks: 3, effects, category: (ProjectileCategory)999));
+            Assert.Throws<ArgumentException>(() => new ProjectilePayload(ProjectileBehavior.Linear, ProjectileHitPolicy.Pierce(2), radius: 0.1f, speed: 1f, lifetimeTicks: 3, effects, category: ProjectileCategory.LockedTarget));
+            Assert.Throws<ArgumentException>(() => new ProjectilePayload(ProjectileBehavior.Linear, ProjectileHitPolicy.DestroyOnFirstHit, radius: 0.1f, speed: 0f, lifetimeTicks: 3, effects, category: ProjectileCategory.LockedTarget));
         }
 
         [Test]
@@ -84,6 +87,24 @@ namespace Combat.Tests.Core
             Assert.AreEqual(3, payload.ImpactEffects[0].Amount);
             Assert.AreEqual(BattleEffectType.ApplyStatus, payload.ImpactEffects[1].Type);
             Assert.IsFalse(payload.ImpactEffects is BattleEffectDefinition[]);
+        }
+
+        [Test]
+        public void ProjectilePayload_StoresProjectileCategory()
+        {
+            var payload = new ProjectilePayload(
+                ProjectileBehavior.Linear,
+                ProjectileHitPolicy.DestroyOnFirstHit,
+                radius: 0.1f,
+                speed: 2f,
+                lifetimeTicks: 5,
+                impactEffects: new[] { BattleEffectDefinition.Damage(3) },
+                category: ProjectileCategory.LockedTarget);
+
+            ProjectilePayload copy = ProjectilePayload.CopyValidated(payload);
+
+            Assert.AreEqual(ProjectileCategory.LockedTarget, payload.Category);
+            Assert.AreEqual(ProjectileCategory.LockedTarget, copy.Category);
         }
 
         [Test]

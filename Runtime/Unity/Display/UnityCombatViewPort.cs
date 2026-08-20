@@ -21,6 +21,7 @@ namespace Combat.Unity.Display
         private const float UnitSortOrderYPrecision = 100f;
         private const int MinimumSpriteSortingOrder = -32768;
         private const int MaximumSpriteSortingOrder = 32767;
+        private const int FeedbackSortingOrderOffset = 1;
 
         private static Sprite s_unitSprite;
 
@@ -33,6 +34,8 @@ namespace Combat.Unity.Display
         private readonly UnityUnitFacingMode _unitFacingMode;
         private readonly CombatantPresentationCatalogAsset _combatantPresentationCatalog;
         private readonly SpriteAnimationSetAsset _projectileAnimationSet;
+        private readonly SpriteAnimationSetAsset _lockedTargetProjectileAnimationSet;
+        private readonly SpriteAnimationSetAsset _worldTrajectoryProjectileAnimationSet;
         private readonly SpriteAnimationSetAsset _feedbackAnimationSet;
         private readonly UnityCombatViewSmoothingSettings _smoothingSettings;
         private readonly bool _enableRuntimeObserver;
@@ -111,7 +114,9 @@ namespace Combat.Unity.Display
             SpriteAnimationSetAsset projectileAnimationSet = null,
             SpriteAnimationSetAsset feedbackAnimationSet = null,
             UnityCombatViewSmoothingSettings? smoothingSettings = null,
-            bool enableRuntimeObserver = false)
+            bool enableRuntimeObserver = false,
+            SpriteAnimationSetAsset lockedTargetProjectileAnimationSet = null,
+            SpriteAnimationSetAsset worldTrajectoryProjectileAnimationSet = null)
         {
             _root = root != null ? root : throw new ArgumentNullException(nameof(root));
             _logger = logger ?? CombatLogger.Disabled;
@@ -119,6 +124,8 @@ namespace Combat.Unity.Display
             _unitFacingMode = ValidateFacingMode(unitFacingMode);
             _combatantPresentationCatalog = combatantPresentationCatalog;
             _projectileAnimationSet = projectileAnimationSet;
+            _lockedTargetProjectileAnimationSet = lockedTargetProjectileAnimationSet;
+            _worldTrajectoryProjectileAnimationSet = worldTrajectoryProjectileAnimationSet;
             _feedbackAnimationSet = feedbackAnimationSet;
             _smoothingSettings = smoothingSettings ?? UnityCombatViewSmoothingSettings.Default;
             _enableRuntimeObserver = enableRuntimeObserver;
@@ -183,7 +190,13 @@ namespace Combat.Unity.Display
                 unitView = GetOrAddUnitView(instance);
                 unitView.Initialize(snapshot, _unitFacingMode, _smoothingSettings, fallbackSprite);
 
-                spriteRenderer.color = snapshot.TeamId.Value == 1 ? Color.cyan : Color.red;
+                // Presentation prefabs own their authored palette. Team tint is only
+                // applied to the generic fallback sprite so it cannot wash out a
+                // production unit's faction/readability colors.
+                if (!usesPresentationPrefab)
+                {
+                    spriteRenderer.color = snapshot.TeamId.Value == 1 ? Color.cyan : Color.red;
+                }
                 ApplyUnitSorting(spriteRenderer, snapshot.UnitId, snapshot.Position);
 
 #if UNITY_EDITOR
@@ -260,7 +273,32 @@ namespace Combat.Unity.Display
                 handle.Transform.position + new Vector3(0f, 0.65f, 0f),
                 new Vector3(scale, scale, 1f),
                 new Color(1f, 0.35f, 0.2f, 1f),
-                SpriteAnimationKey.Hit);
+                SpriteAnimationKey.Hit,
+                CalculateFeedbackSortingOrder(handle.Transform.position.y));
+        }
+
+        public void PlayBarrier(BarrierViewSnapshot snapshot)
+        {
+            UnitId targetUnitId = snapshot.TargetUnitId;
+            if (!_unitObjects.TryGetValue(
+                    targetUnitId.Value,
+                    out UnitViewHandle handle)
+                || handle.GameObject == null)
+            {
+                return;
+            }
+
+            float scale = Mathf.Clamp(
+                0.3f + Mathf.Max(0, snapshot.Amount) * 0.012f,
+                0.35f,
+                0.75f);
+            CreateFeedback(
+                $"BarrierFeedback_{targetUnitId.Value}",
+                handle.Transform.position + new Vector3(0f, 0.72f, 0f),
+                new Vector3(scale, scale, 1f),
+                new Color(0.25f, 0.75f, 1f, 1f),
+                SpriteAnimationKey.StatusApplied,
+                CalculateFeedbackSortingOrder(handle.Transform.position.y));
         }
 
         public void PlayHeal(HealingViewSnapshot snapshot)
@@ -277,7 +315,8 @@ namespace Combat.Unity.Display
                 handle.Transform.position + new Vector3(0f, 0.9f, 0f),
                 new Vector3(scale, scale, 1f),
                 new Color(0.25f, 1f, 0.45f, 1f),
-                SpriteAnimationKey.StatusApplied);
+                SpriteAnimationKey.StatusApplied,
+                CalculateFeedbackSortingOrder(handle.Transform.position.y));
         }
 
         public void DestroyUnit(UnitId unitId)
@@ -306,19 +345,35 @@ namespace Combat.Unity.Display
                 projectileTransform = instance.transform;
                 projectileTransform.position = ToVector3(snapshot.Position);
                 projectileTransform.localRotation = Quaternion.identity;
-                projectileTransform.localScale = new Vector3(0.25f, 0.25f, 1f);
+                float projectileScale = snapshot.Category ==
+                    ProjectileCategory.LockedTarget
+                    ? 0.3f
+                    : 0.25f;
+                projectileTransform.localScale = new Vector3(
+                    projectileScale,
+                    projectileScale,
+                    1f);
                 projectileSmoother = GetOrAddSmoother(instance);
                 projectileSmoother.Configure(_smoothingSettings);
                 projectileSmoother.SnapTo(projectileTransform.position, projectileTransform.localRotation);
 
                 SpriteRenderer spriteRenderer = GetOrAddSpriteRenderer(instance);
-                projectileAnimator = ConfigureAnimator(instance, _projectileAnimationSet);
-                if (projectileAnimator == null || !projectileAnimator.Play(SpriteAnimationKey.ProjectileFly, restart: true))
+                SpriteAnimationSetAsset animationSet = ResolveProjectileAnimationSet(
+                    snapshot.Category);
+                projectileAnimator = ConfigureAnimator(instance, animationSet);
+                bool usesAuthoredSprite = projectileAnimator != null
+                    && projectileAnimator.Play(SpriteAnimationKey.ProjectileFly, restart: true);
+                if (!usesAuthoredSprite)
                 {
                     spriteRenderer.sprite = UnitSprite;
                 }
 
-                spriteRenderer.color = snapshot.TeamId.Value == 1 ? Color.white : Color.yellow;
+                spriteRenderer.color = usesAuthoredSprite
+                    && UsesCategoryProjectileArt(snapshot.Category)
+                    ? Color.white
+                    : snapshot.TeamId.Value == 1
+                        ? Color.white
+                        : Color.yellow;
             });
 
             _projectileObjects[projectileId] = new ProjectileViewHandle(
@@ -343,7 +398,8 @@ namespace Combat.Unity.Display
                 ToVector3(snapshot.Position),
                 new Vector3(0.35f, 0.35f, 1f),
                 new Color(1f, 0.9f, 0.2f, 1f),
-                SpriteAnimationKey.ProjectileHit);
+                SpriteAnimationKey.ProjectileHit,
+                CalculateFeedbackSortingOrder(snapshot.Position.Y));
         }
 
         public void DestroyProjectile(ProjectileId projectileId)
@@ -366,7 +422,8 @@ namespace Combat.Unity.Display
                 handle.Transform.position + new Vector3(-0.35f, 0.85f, 0f),
                 new Vector3(0.3f, 0.3f, 1f),
                 StatusColor(snapshot.Polarity, expired: false),
-                SpriteAnimationKey.StatusApplied);
+                SpriteAnimationKey.StatusApplied,
+                CalculateFeedbackSortingOrder(handle.Transform.position.y));
         }
 
         public void PlayStatusExpired(StatusViewSnapshot snapshot)
@@ -381,7 +438,8 @@ namespace Combat.Unity.Display
                 handle.Transform.position + new Vector3(0.35f, 0.85f, 0f),
                 new Vector3(0.3f, 0.3f, 1f),
                 StatusColor(snapshot.Polarity, expired: true),
-                SpriteAnimationKey.StatusExpired);
+                SpriteAnimationKey.StatusExpired,
+                CalculateFeedbackSortingOrder(handle.Transform.position.y));
         }
 
         public void ShowBattleResult(BattleResult result)
@@ -423,6 +481,33 @@ namespace Combat.Unity.Display
             }
 
             return null;
+        }
+
+        private SpriteAnimationSetAsset ResolveProjectileAnimationSet(
+            ProjectileCategory category)
+        {
+            switch (category)
+            {
+                case ProjectileCategory.LockedTarget:
+                    return _lockedTargetProjectileAnimationSet ?? _projectileAnimationSet;
+                case ProjectileCategory.WorldTrajectory:
+                    return _worldTrajectoryProjectileAnimationSet ?? _projectileAnimationSet;
+                default:
+                    return _projectileAnimationSet;
+            }
+        }
+
+        private bool UsesCategoryProjectileArt(ProjectileCategory category)
+        {
+            switch (category)
+            {
+                case ProjectileCategory.LockedTarget:
+                    return _lockedTargetProjectileAnimationSet != null;
+                case ProjectileCategory.WorldTrajectory:
+                    return _worldTrajectoryProjectileAnimationSet != null;
+                default:
+                    return false;
+            }
         }
 
         private GameObjectPool GetUnitPool(GameObject prefab)
@@ -495,7 +580,13 @@ namespace Combat.Unity.Display
             _projectilePool.Release(handle.GameObject);
         }
 
-        private void CreateFeedback(string name, Vector3 position, Vector3 scale, Color color, SpriteAnimationKey animationKey)
+        private void CreateFeedback(
+            string name,
+            Vector3 position,
+            Vector3 scale,
+            Color color,
+            SpriteAnimationKey animationKey,
+            int sortingOrder)
         {
             GameObject feedbackObject = null;
             SpriteFrameAnimator feedbackAnimator = null;
@@ -514,6 +605,7 @@ namespace Combat.Unity.Display
                 SpriteRenderer spriteRenderer = GetOrAddSpriteRenderer(instance);
                 SpriteFrameAnimator animator = ConfigureAnimator(instance, _feedbackAnimationSet);
                 spriteRenderer.color = color;
+                spriteRenderer.sortingOrder = sortingOrder;
                 if (animator == null)
                 {
                     releaseImmediately = true;
@@ -619,6 +711,15 @@ namespace Combat.Unity.Display
 
             int yOrder = -Mathf.RoundToInt(position.Y * UnitSortOrderYPrecision);
             spriteRenderer.sortingOrder = Mathf.Clamp(yOrder, MinimumSpriteSortingOrder, MaximumSpriteSortingOrder);
+        }
+
+        private static int CalculateFeedbackSortingOrder(float targetY)
+        {
+            int yOrder = -Mathf.RoundToInt(targetY * UnitSortOrderYPrecision);
+            return Mathf.Clamp(
+                yOrder + FeedbackSortingOrderOffset,
+                MinimumSpriteSortingOrder,
+                MaximumSpriteSortingOrder);
         }
 
 #if UNITY_EDITOR

@@ -6,12 +6,9 @@ namespace Combat.Core.Battle
 {
     public enum BattleInputCommandType
     {
-        Auto,
-        Hold,
-        MoveToPosition,
+        SetUnitOrder,
         Garrison,
-        FocusTarget,
-        UseAbility
+        UseAbilityRequest
     }
 
     public readonly struct BattleInputCommand
@@ -20,62 +17,95 @@ namespace Combat.Core.Battle
             BattleInputCommandType type,
             UnitId unitId,
             UnitId targetUnitId,
-            BattleVector2 destination,
-            int abilityIndex)
+            int abilityIndex,
+            BattleUnitOrder order,
+            BattleActionInterruptionMode interruptionMode)
         {
             Type = ValidateType(type);
             UnitId = unitId;
             TargetUnitId = targetUnitId;
-            Destination = destination;
             AbilityIndex = abilityIndex;
+            Order = order;
+            InterruptionMode = interruptionMode;
         }
 
         public BattleInputCommandType Type { get; }
         public UnitId UnitId { get; }
         public UnitId TargetUnitId { get; }
-        public BattleVector2 Destination { get; }
         public int AbilityIndex { get; }
+        public BattleUnitOrder Order { get; }
+        public BattleActionInterruptionMode InterruptionMode { get; }
 
-        public static BattleInputCommand Auto(UnitId unitId)
+        public static BattleInputCommand SetUnitOrder(
+            UnitId unitId,
+            BattleUnitOrder order,
+            BattleActionInterruptionMode interruptionMode)
         {
-            return new BattleInputCommand(BattleInputCommandType.Auto, unitId, default, default, -1);
-        }
+            if (!order.IsValid)
+            {
+                throw new ArgumentException(
+                    "A valid unit order is required.",
+                    nameof(order));
+            }
 
-        public static BattleInputCommand Hold(UnitId unitId)
-        {
-            return new BattleInputCommand(BattleInputCommandType.Hold, unitId, default, default, -1);
-        }
+            switch (interruptionMode)
+            {
+                case BattleActionInterruptionMode.Preserve:
+                case BattleActionInterruptionMode.Interrupt:
+                    break;
+                default:
+                    throw new ArgumentOutOfRangeException(
+                        nameof(interruptionMode),
+                        interruptionMode,
+                        "Unsupported action interruption mode.");
+            }
 
-        public static BattleInputCommand MoveToPosition(UnitId unitId, BattleVector2 destination)
-        {
-            return new BattleInputCommand(BattleInputCommandType.MoveToPosition, unitId, default, destination, -1);
+            return new BattleInputCommand(
+                BattleInputCommandType.SetUnitOrder,
+                unitId,
+                default,
+                -1,
+                order,
+                interruptionMode);
         }
 
         public static BattleInputCommand Garrison(UnitId unitId)
         {
-            return new BattleInputCommand(BattleInputCommandType.Garrison, unitId, default, default, -1);
+            return new BattleInputCommand(
+                BattleInputCommandType.Garrison,
+                unitId,
+                default,
+                -1,
+                default,
+                BattleActionInterruptionMode.Interrupt);
         }
 
-        public static BattleInputCommand FocusTarget(UnitId unitId, UnitId targetUnitId)
+        public static BattleInputCommand UseAbilityRequest(
+            UnitId unitId,
+            int abilityIndex,
+            UnitId targetUnitId)
         {
-            return new BattleInputCommand(BattleInputCommandType.FocusTarget, unitId, targetUnitId, default, -1);
-        }
+            if (abilityIndex < 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(abilityIndex));
+            }
 
-        public static BattleInputCommand UseAbility(UnitId unitId, int abilityIndex, UnitId targetUnitId)
-        {
-            return new BattleInputCommand(BattleInputCommandType.UseAbility, unitId, targetUnitId, default, abilityIndex);
+            return new BattleInputCommand(
+                BattleInputCommandType.UseAbilityRequest,
+                unitId,
+                targetUnitId,
+                abilityIndex,
+                default,
+                BattleActionInterruptionMode.Preserve);
         }
 
         private static BattleInputCommandType ValidateType(BattleInputCommandType type)
         {
             switch (type)
             {
-                case BattleInputCommandType.Auto:
-                case BattleInputCommandType.Hold:
-                case BattleInputCommandType.MoveToPosition:
+                case BattleInputCommandType.SetUnitOrder:
                 case BattleInputCommandType.Garrison:
-                case BattleInputCommandType.FocusTarget:
-                case BattleInputCommandType.UseAbility:
+                case BattleInputCommandType.UseAbilityRequest:
                     return type;
                 default:
                     throw new ArgumentOutOfRangeException(nameof(type), type, "Unsupported battle input command type.");
@@ -102,6 +132,7 @@ namespace Combat.Core.Battle
             for (var i = 0; i < commands.Count; i++)
             {
                 _commands[i] = commands[i];
+                ValidateNoDuplicateCommand(_commands, i);
             }
 
             _readOnlyCommands = new ReadOnlyCollection<BattleInputCommand>(_commands);
@@ -109,5 +140,34 @@ namespace Combat.Core.Battle
 
         public static BattleInputFrame Empty => default;
         public IReadOnlyList<BattleInputCommand> Commands => _readOnlyCommands ?? EmptyCommands;
+
+        private static void ValidateNoDuplicateCommand(
+            IReadOnlyList<BattleInputCommand> commands,
+            int commandIndex)
+        {
+            BattleInputCommand command = commands[commandIndex];
+            for (var i = 0; i < commandIndex; i++)
+            {
+                BattleInputCommand previous = commands[i];
+                bool duplicateControlCommand =
+                    IsPersistentControlCommand(previous.Type)
+                    && IsPersistentControlCommand(command.Type);
+                if ((duplicateControlCommand
+                        || previous.Type == command.Type)
+                    && previous.UnitId.Equals(command.UnitId))
+                {
+                    throw new ArgumentException(
+                        $"Only one persistent control command and one ability request per unit are allowed in a battle input frame.",
+                        nameof(commands));
+                }
+            }
+        }
+
+        private static bool IsPersistentControlCommand(
+            BattleInputCommandType type)
+        {
+            return type == BattleInputCommandType.SetUnitOrder
+                || type == BattleInputCommandType.Garrison;
+        }
     }
 }

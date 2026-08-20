@@ -11,6 +11,12 @@ namespace Combat.Core.Battle
         Self
     }
 
+    public enum AbilityLineOfSightMode
+    {
+        Required,
+        Ignored
+    }
+
     public sealed class AbilityEffectFrameDefinition
     {
         private readonly BattleEffectDefinition[] _effects;
@@ -48,7 +54,10 @@ namespace Combat.Core.Battle
             int recoveryTicks,
             AbilityTargetSelection targetSelection,
             IReadOnlyList<AbilityEffectFrameDefinition> effectFrames,
-            BattleActionLocks actionLocks = DefaultActionLocks)
+            BattleActionLocks actionLocks = DefaultActionLocks,
+            BattleConditionProgram activationCondition = null,
+            int maxUsesPerBattle = 0,
+            AbilityLineOfSightMode lineOfSightMode = AbilityLineOfSightMode.Required)
         {
             Id = string.IsNullOrWhiteSpace(id) ? throw new ArgumentException("Ability definition id is required.", nameof(id)) : id;
             Range = range >= BattleScalar.Zero ? range : throw new ArgumentOutOfRangeException(nameof(range));
@@ -56,7 +65,12 @@ namespace Combat.Core.Battle
             WindupTicks = windupTicks >= 0 ? windupTicks : throw new ArgumentOutOfRangeException(nameof(windupTicks));
             RecoveryTicks = recoveryTicks >= 0 ? recoveryTicks : throw new ArgumentOutOfRangeException(nameof(recoveryTicks));
             TargetSelection = ValidateTargetSelection(targetSelection);
+            LineOfSightMode = ValidateLineOfSightMode(lineOfSightMode);
             ActionLocks = ValidateActionLocks(actionLocks);
+            ActivationCondition = activationCondition ?? BattleConditionProgram.AlwaysTrue;
+            MaxUsesPerBattle = maxUsesPerBattle >= 0
+                ? maxUsesPerBattle
+                : throw new ArgumentOutOfRangeException(nameof(maxUsesPerBattle));
             _effectFrames = CopyEffectFrames(effectFrames);
             _readOnlyEffectFrames = new ReadOnlyCollection<AbilityEffectFrameDefinition>(_effectFrames);
         }
@@ -67,7 +81,11 @@ namespace Combat.Core.Battle
         public int WindupTicks { get; }
         public int RecoveryTicks { get; }
         public AbilityTargetSelection TargetSelection { get; }
+        public AbilityLineOfSightMode LineOfSightMode { get; }
         public BattleActionLocks ActionLocks { get; }
+        public BattleConditionProgram ActivationCondition { get; }
+        public int MaxUsesPerBattle { get; }
+        public bool HasUseLimit => MaxUsesPerBattle > 0;
         public IReadOnlyList<AbilityEffectFrameDefinition> EffectFrames => _readOnlyEffectFrames ?? EmptyEffectFrames;
 
         private static readonly ReadOnlyCollection<AbilityEffectFrameDefinition> EmptyEffectFrames = new ReadOnlyCollection<AbilityEffectFrameDefinition>(Array.Empty<AbilityEffectFrameDefinition>());
@@ -94,6 +112,22 @@ namespace Combat.Core.Battle
             }
 
             return actionLocks;
+        }
+
+        internal static AbilityLineOfSightMode ValidateLineOfSightMode(
+            AbilityLineOfSightMode lineOfSightMode)
+        {
+            switch (lineOfSightMode)
+            {
+                case AbilityLineOfSightMode.Required:
+                case AbilityLineOfSightMode.Ignored:
+                    return lineOfSightMode;
+                default:
+                    throw new ArgumentOutOfRangeException(
+                        nameof(lineOfSightMode),
+                        lineOfSightMode,
+                        "Unsupported ability line-of-sight mode.");
+            }
         }
 
         internal static BattleEffectDefinition[] CopyEffects(IReadOnlyList<BattleEffectDefinition> effects)

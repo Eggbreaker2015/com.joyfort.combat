@@ -1,6 +1,6 @@
 # Spatial 碰撞系统指南
 
-`Combat.Core.Spatial` 是无 Battle 领域语义的确定性二维几何、过滤、宽相和查询内核。当前正式消费者是 projectile 对动态圆形单位的连续碰撞。
+`Combat.Core.Spatial` 是无 Battle 领域语义的确定性二维几何、过滤、宽相和查询内核。当前正式消费者包括 projectile 对动态圆形单位的连续碰撞，以及 Battle 静态墙体 adapter 使用的 Circle/Aabb sweep。
 
 ## 分层边界
 
@@ -18,7 +18,7 @@ flowchart LR
 
     Collider --> Importer --> Asset --> Converter --> Definition
     Spatial --> Adapter --> Projectile --> Events
-    Definition -. "dormant" .-> Adapter
+    Definition --> Adapter
 ```
 
 核心约束：
@@ -38,12 +38,12 @@ flowchart LR
 | Circle-Aabb overlap | 支持，边界相切算重叠 |
 | Aabb bounds query | 支持 |
 | Circle-Circle sweep / TOI | 支持高速穿越、切线、零位移、初始重叠和终点命中 |
-| Circle-Aabb sweep | 不支持 |
+| Circle-Aabb sweep | 支持精确 face / rounded-corner TOI |
 | 线性 oracle 查询 | 支持 |
 | `DeterministicUniformGrid` | 支持 |
 | Projectile 对动态单位连续碰撞 | 支持 |
 | 有限穿透与同目标去重 | Battle projectile 层支持 |
-| 静态地图 Authoring | 支持，但没有默认 runtime consumer |
+| 静态地图 Authoring | 支持；Battle runtime 消费 Blocking entry |
 | Polygon / OBB / Composite | 不支持 |
 
 ## 核心类型
@@ -71,7 +71,7 @@ flowchart LR
 - 通用 Circle query 允许 radius 为 0；authored map Circle radius 必须大于 0。
 - Spatial Aabb 保存 half extents；Authoring 使用完整 size。
 - overlap 与 bounds query 把相切视为命中。
-- sweep narrowphase 当前只处理 Circle proxy，Aabb proxy 被跳过。
+- `SpatialGeometry` 支持 Circle-Circle 与 Circle-Aabb sweep；通用 `SpatialQueries` / uniform-grid sweep 当前仍只处理 Circle proxy。Battle 静态 adapter 直接遍历不可变 map entry，并按 `(fraction, stableId)` 选择首个 Aabb/Circle 墙体命中。
 
 ### Filter
 
@@ -110,16 +110,16 @@ shape bounds 和 sweep end 也必须在坐标域内。非有限 authoring float 
 一个 active projectile 的碰撞顺序：
 
 1. 保存 `StartPosition`。
-2. 按 runtime velocity 计算并写回 Tick 终点。
-3. 写 `ProjectileMoved`。
-4. 执行 culling；出界后排销毁并跳过碰撞。
-5. 构造 start/end/radius snapshot。
+2. 按 runtime velocity 计算 Tick 终点；`WorldTrajectory + Blocked` 先对静态 Blocking entry sweep，并把终点裁到墙体 TOI。
+3. 写裁剪后的 `ProjectileMoved`。
+4. 未撞墙时执行 culling；出界后排销毁并跳过碰撞。
+5. 构造 start/裁剪后 end/radius snapshot。
 6. `BattleUnitQuery` 收集存活且未驻防的 target snapshots。
 7. detector 每帧构建一次动态单位 grid，并对 projectile 执行 Circle-Circle sweep。
 8. Battle 层验证 entity、source、target、存活、敌我和该 projectile 的 hit memory。
-9. `DestroyOnFirstHit` 选择首个有效候选；`Pierce` 按 TOI 选择不同目标直到容量。
+9. 墙前单位候选继续参与结算；墙体同 fraction 优先。`DestroyOnFirstHit` 选择首个有效候选；`Pierce` 按 TOI 选择不同目标直到容量，随后仍在墙上销毁。
 10. 每个 selected hit 写 `ProjectileHit` 并排 impact effects。
-11. 未耗尽的穿透 projectile 保持 Tick 终点；最后 lifetime Tick 仍可命中。
+11. 未耗尽的穿透 projectile 保持裁剪后的 Tick 终点；墙体命中只销毁、不隐式触发 impact effects。`ProjectileWallInteraction.Ignored` 显式跳过墙体，`LockedTarget` 发射后始终跳过墙体。
 12. `FlushEffectCommands.Projectile` 结算 effects。
 
 命中位置是 TOI 时的 projectile 中心。Spatial 已提供接触点、法线和 `StartedOverlapping`，但当前没有进入 `BattleEvent` / Runtime payload；需要反弹或精确 VFX 时必须显式扩展 Core hit context。
@@ -131,7 +131,7 @@ shape bounds 和 sweep end 也必须在坐标域内。非有限 authoring float 
 - LocalAvoidance 处理 moving/anchored agents、overlap recovery、速度候选和求解统计。
 - Spatial 处理通用 proxy、几何命中和查询。
 - `BattleConfig.LocalAvoidanceEnabled` 默认关闭；关闭时 `MovementSystem` 不构建 avoidance grid，直接提交 `PreferredStep`。
-- 即使开启，LocalAvoidance 也不提供静态障碍导航、全局路径或攻击位置预约。
+- LocalAvoidance 不提供全局路径或攻击位置预约；`MovementSystem` 在最终 commit 汇合点对原位置到候选终点做带单位半径的静态 sweep，防止 preferred step、recovery 或 solver 结果穿墙。
 
 没有明确动态单位查询合同前，不强制合并两个 grid。
 
@@ -149,7 +149,7 @@ CircleCollider2D / BoxCollider2D
   -> BattleConfig.SpatialMap
 ```
 
-导入是单向的。Asset entry 成为权威数据，不保留 Collider 同步。当前 `BattleConfig.SpatialMap` 没有默认 runtime consumer；它不自动产生 projectile 撞墙、单位阻挡或导航。
+导入是单向的。Asset entry 成为权威数据，不保留 Collider 同步。`BattleConfig.SpatialMap` 在 battle 创建时成为 `BattleWorld` 的不可变输入：Blocking entry 参与初始 LOS、单位最终位移裁剪和世界投射物墙体 sweep。全局路径仍是消费项目责任，Combat 不从静态图推导 Unity NavMesh。
 
 ## 测试合同
 
@@ -161,6 +161,7 @@ CircleCollider2D / BoxCollider2D
 | `SpatialUniformGridTests` | 负坐标 floor、重复 ID、oracle 对照、稳定性和分配 |
 | `ProjectileCollisionTests` | Battle adapter、友军过滤、sweep 和候选顺序 |
 | `BattleProjectileSystemTests` | 生命周期、最早 TOI、穿透、去重和 effect 顺序 |
+| `BattleStaticSpatialQueryTests` | Circle/Aabb、圆角、接触离开、filter、stable-id 平局和数值域 |
 | `BattleSpatialMapAuthoringTests` | asset 转换、校验和空地图 |
 | `BattleSpatialMapColliderImporterTests` | Collider 导入数学与拒绝规则 |
 
@@ -172,4 +173,4 @@ CircleCollider2D / BoxCollider2D
 - 队伍、存活、阵营和 hit policy 留在 Battle adapter。
 - 反弹、重复命中和命中冷却属于 projectile runtime，不属于 `SpatialGeometry`。
 - 显示接触点/法线必须从 Core event 传到 Runtime，再到 Unity。
-- 静态 obstacle response 需要独立产品合同，不能因为已有 map asset 就默认接入。
+- 新静态 category 或 obstacle response 必须定义 query category/mask 和产品合同；不要用显示 Collider 扩展规则。

@@ -20,7 +20,10 @@ namespace Combat.Core.Battle
                 || !world.FacingComponents.TryGet(entity, out FacingComponent facing)
                 || !world.HealthComponents.TryGet(entity, out HealthComponent health)
                 || !world.LifeStateComponents.TryGet(entity, out LifeStateComponent lifeState)
-                || !world.AbilityComponents.TryGet(entity, out AbilityComponent abilities))
+                || !world.AbilityComponents.TryGet(entity, out AbilityComponent abilities)
+                || !world.UnitOrderComponents.TryGet(
+                    entity,
+                    out UnitOrderComponent order))
             {
                 snapshot = default;
                 return false;
@@ -56,7 +59,11 @@ namespace Combat.Core.Battle
                 targetUnitId,
                 BattleStatResolver.ResolveScalar(world, entity, BattleStatId.MoveSpeed).ToFloat(),
                 CreateAbilitySnapshots(abilities),
-                CreateStatusSnapshots(world, statuses));
+                CreateStatusSnapshots(world, statuses),
+                new UnitOrderSnapshot(
+                    order.Revision,
+                    order.Order,
+                    order.LifecycleState));
             return true;
         }
 
@@ -74,7 +81,9 @@ namespace Combat.Core.Battle
                     ability.Range.ToFloat(),
                     GetAbilityDamage(ability.EffectFrames),
                     ability.CooldownTicks,
-                    ability.CooldownRemainingTicks);
+                    ability.CooldownRemainingTicks,
+                    ability.MaxUsesPerBattle,
+                    ability.UsesRemaining);
             }
 
             return snapshots;

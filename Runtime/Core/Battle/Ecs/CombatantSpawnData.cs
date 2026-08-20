@@ -54,7 +54,11 @@ namespace Combat.Core.Battle
         private readonly BattleEffectData[] _effects;
         private readonly ReadOnlyCollection<BattleEffectData> _readOnlyEffects;
 
-        public AreaEffectData(BattleScalar radius, AreaEffectTargetFilter targetFilter, IReadOnlyList<BattleEffectData> effects)
+        public AreaEffectData(
+            BattleScalar radius,
+            AreaEffectTargetFilter targetFilter,
+            IReadOnlyList<BattleEffectData> effects,
+            int maxTargets = 0)
         {
             if (radius <= BattleScalar.Zero)
             {
@@ -63,19 +67,28 @@ namespace Combat.Core.Battle
 
             Radius = radius;
             TargetFilter = ValidateTargetFilter(targetFilter);
+            MaxTargets = maxTargets >= 0
+                ? maxTargets
+                : throw new ArgumentOutOfRangeException(nameof(maxTargets));
             _effects = CopyEffects(effects);
             _readOnlyEffects = new ReadOnlyCollection<BattleEffectData>(_effects);
         }
 
         public BattleScalar Radius { get; }
         public AreaEffectTargetFilter TargetFilter { get; }
+        public int MaxTargets { get; }
+        public bool HasTargetLimit => MaxTargets > 0;
         public IReadOnlyList<BattleEffectData> Effects => _readOnlyEffects ?? EmptyEffects;
 
         private static readonly ReadOnlyCollection<BattleEffectData> EmptyEffects = new ReadOnlyCollection<BattleEffectData>(Array.Empty<BattleEffectData>());
 
         public static AreaEffectData CopyValidated(AreaEffectData areaEffect)
         {
-            return new AreaEffectData(areaEffect.Radius, areaEffect.TargetFilter, areaEffect.Effects);
+            return new AreaEffectData(
+                areaEffect.Radius,
+                areaEffect.TargetFilter,
+                areaEffect.Effects,
+                areaEffect.MaxTargets);
         }
 
         private static AreaEffectTargetFilter ValidateTargetFilter(AreaEffectTargetFilter targetFilter)
@@ -206,7 +219,14 @@ namespace Combat.Core.Battle
                 status.Modifiers,
                 status.Triggers,
                 status.MaxStacks,
-                status.StackPolicy);
+                status.StackPolicy,
+                status.BarrierCapacity,
+                status.TargetingOverride,
+                status.TargetingPriority,
+                status.BarrierMaximumBasisPoints,
+                status.Potency,
+                status.ControlEffect,
+                status.ControlProtectionTicks);
         }
 
         private static ProjectileEmitterSpawnData CopyProjectileEmitter(ProjectileEmitterSpawnData projectileEmitter)
@@ -337,7 +357,14 @@ namespace Combat.Core.Battle
             IReadOnlyList<BattleModifierData> modifiers,
             IReadOnlyList<BattleTriggerData> triggers,
             int maxStacks,
-            StatusStackPolicy stackPolicy)
+            StatusStackPolicy stackPolicy,
+            int barrierCapacity = 0,
+            StatusTargetingOverride targetingOverride = StatusTargetingOverride.None,
+            int targetingPriority = 0,
+            int barrierMaximumBasisPoints = 0,
+            BattleScalar potency = default,
+            StatusControlEffect controlEffect = StatusControlEffect.None,
+            int controlProtectionTicks = 0)
         {
             Id = string.IsNullOrWhiteSpace(id) ? throw new ArgumentException("Status id is required.", nameof(id)) : id;
             Polarity = polarity;
@@ -346,10 +373,33 @@ namespace Combat.Core.Battle
             PeriodicDamage = periodicDamage >= 0 ? periodicDamage : throw new ArgumentOutOfRangeException(nameof(periodicDamage));
             MaxStacks = maxStacks > 0 ? maxStacks : throw new ArgumentOutOfRangeException(nameof(maxStacks));
             StackPolicy = ValidateStackPolicy(stackPolicy);
+            BarrierCapacity = barrierCapacity >= 0
+                ? barrierCapacity
+                : throw new ArgumentOutOfRangeException(nameof(barrierCapacity));
+            if (BarrierCapacity > 0 && MaxStacks != 1)
+            {
+                throw new ArgumentException("Barrier statuses require MaxStacks to be 1.", nameof(maxStacks));
+            }
+            TargetingOverride = StatusDefinition.ValidateTargetingOverride(targetingOverride);
+            TargetingPriority = targetingPriority >= 0
+                ? targetingPriority
+                : throw new ArgumentOutOfRangeException(nameof(targetingPriority));
+            BarrierMaximumBasisPoints = ValidateBarrierMaximumBasisPoints(
+                barrierCapacity,
+                StackPolicy,
+                barrierMaximumBasisPoints);
+            Potency = potency >= BattleScalar.Zero
+                ? potency
+                : throw new ArgumentOutOfRangeException(nameof(potency));
+            ControlEffect = StatusDefinition.ValidateControlEffect(controlEffect);
+            ControlProtectionTicks = controlProtectionTicks >= 0
+                ? controlProtectionTicks
+                : throw new ArgumentOutOfRangeException(nameof(controlProtectionTicks));
             _modifiers = CopyModifiers(modifiers);
             _readOnlyModifiers = new ReadOnlyCollection<BattleModifierData>(_modifiers);
             _triggers = CopyTriggers(triggers);
             _readOnlyTriggers = new ReadOnlyCollection<BattleTriggerData>(_triggers);
+            ValidatePolicyShape();
         }
 
         public string Id { get; }
@@ -359,6 +409,14 @@ namespace Combat.Core.Battle
         public int PeriodicDamage { get; }
         public int MaxStacks { get; }
         public StatusStackPolicy StackPolicy { get; }
+        public int BarrierCapacity { get; }
+        public bool HasBarrier => BarrierCapacity > 0;
+        public StatusTargetingOverride TargetingOverride { get; }
+        public int TargetingPriority { get; }
+        public int BarrierMaximumBasisPoints { get; }
+        public BattleScalar Potency { get; }
+        public StatusControlEffect ControlEffect { get; }
+        public int ControlProtectionTicks { get; }
         public IReadOnlyList<BattleModifierData> Modifiers => _readOnlyModifiers ?? EmptyModifiers;
         public IReadOnlyList<BattleTriggerData> Triggers => _readOnlyTriggers ?? EmptyTriggers;
 
@@ -370,9 +428,76 @@ namespace Combat.Core.Battle
             switch (stackPolicy)
             {
                 case StatusStackPolicy.RefreshDurationAndAddStack:
+                case StatusStackPolicy.RefreshDuration:
+                case StatusStackPolicy.KeepStrongerAndRefreshDuration:
+                case StatusStackPolicy.AddBarrierAndRefreshDuration:
                     return stackPolicy;
                 default:
                     throw new ArgumentOutOfRangeException(nameof(stackPolicy), stackPolicy, "Unsupported status stack policy.");
+            }
+        }
+
+        private static int ValidateBarrierMaximumBasisPoints(
+            int barrierCapacity,
+            StatusStackPolicy stackPolicy,
+            int barrierMaximumBasisPoints)
+        {
+            if (barrierCapacity == 0)
+            {
+                return barrierMaximumBasisPoints == 0
+                    ? 0
+                    : throw new ArgumentException(
+                        "Non-barrier statuses cannot define a barrier maximum.",
+                        nameof(barrierMaximumBasisPoints));
+            }
+
+            if (stackPolicy != StatusStackPolicy.AddBarrierAndRefreshDuration)
+            {
+                throw new ArgumentException(
+                    "Barrier statuses must use AddBarrierAndRefreshDuration.",
+                    nameof(stackPolicy));
+            }
+
+            return barrierMaximumBasisPoints > 0
+                && barrierMaximumBasisPoints <= 10000
+                ? barrierMaximumBasisPoints
+                : throw new ArgumentOutOfRangeException(
+                    nameof(barrierMaximumBasisPoints));
+        }
+
+        private void ValidatePolicyShape()
+        {
+            if (StackPolicy == StatusStackPolicy.KeepStrongerAndRefreshDuration
+                && (MaxStacks != 1 || Potency <= BattleScalar.Zero))
+            {
+                throw new ArgumentException(
+                    "KeepStrongerAndRefreshDuration requires MaxStacks 1 and positive potency.");
+            }
+
+            if (StackPolicy != StatusStackPolicy.RefreshDurationAndAddStack
+                && MaxStacks != 1)
+            {
+                throw new ArgumentException(
+                    "Only RefreshDurationAndAddStack supports MaxStacks greater than 1.");
+            }
+
+            if (ControlEffect == StatusControlEffect.None)
+            {
+                if (ControlProtectionTicks != 0)
+                {
+                    throw new ArgumentException(
+                        "Only controlled statuses can grant control protection.");
+                }
+
+                return;
+            }
+
+            if (StackPolicy != StatusStackPolicy.RefreshDuration
+                || MaxStacks != 1
+                || HasBarrier)
+            {
+                throw new ArgumentException(
+                    "Controlled statuses require RefreshDuration, MaxStacks 1, and no barrier.");
             }
         }
 
@@ -464,7 +589,11 @@ namespace Combat.Core.Battle
             int recoveryTicks,
             AbilityTargetSelection targetSelection,
             IReadOnlyList<AbilityEffectFrameData> effectFrames,
-            BattleActionLocks actionLocks = AbilityDefinition.DefaultActionLocks)
+            BattleActionLocks actionLocks = AbilityDefinition.DefaultActionLocks,
+            BattleConditionProgram activationCondition = null,
+            int maxUsesPerBattle = 0,
+            AbilityLineOfSightMode lineOfSightMode = AbilityLineOfSightMode.Required,
+            int initialCooldownTicks = 0)
         {
             Id = string.IsNullOrWhiteSpace(id) ? throw new ArgumentException("Ability id is required.", nameof(id)) : id;
             Range = range >= BattleScalar.Zero ? range : throw new ArgumentOutOfRangeException(nameof(range));
@@ -472,7 +601,16 @@ namespace Combat.Core.Battle
             WindupTicks = windupTicks >= 0 ? windupTicks : throw new ArgumentOutOfRangeException(nameof(windupTicks));
             RecoveryTicks = recoveryTicks >= 0 ? recoveryTicks : throw new ArgumentOutOfRangeException(nameof(recoveryTicks));
             TargetSelection = AbilityDefinition.ValidateTargetSelection(targetSelection);
+            LineOfSightMode = AbilityDefinition.ValidateLineOfSightMode(lineOfSightMode);
             ActionLocks = AbilityDefinition.ValidateActionLocks(actionLocks);
+            ActivationCondition = activationCondition ?? BattleConditionProgram.AlwaysTrue;
+            MaxUsesPerBattle = maxUsesPerBattle >= 0
+                ? maxUsesPerBattle
+                : throw new ArgumentOutOfRangeException(nameof(maxUsesPerBattle));
+            InitialCooldownTicks = initialCooldownTicks >= 0
+                ? initialCooldownTicks
+                : throw new ArgumentOutOfRangeException(
+                    nameof(initialCooldownTicks));
             _effectFrames = CopyEffectFrames(effectFrames);
             _readOnlyEffectFrames = new ReadOnlyCollection<AbilityEffectFrameData>(_effectFrames);
         }
@@ -483,7 +621,11 @@ namespace Combat.Core.Battle
         public int WindupTicks { get; }
         public int RecoveryTicks { get; }
         public AbilityTargetSelection TargetSelection { get; }
+        public AbilityLineOfSightMode LineOfSightMode { get; }
         public BattleActionLocks ActionLocks { get; }
+        public BattleConditionProgram ActivationCondition { get; }
+        public int MaxUsesPerBattle { get; }
+        public int InitialCooldownTicks { get; }
         public IReadOnlyList<AbilityEffectFrameData> EffectFrames => _readOnlyEffectFrames ?? EmptyEffectFrames;
 
         private static readonly ReadOnlyCollection<AbilityEffectFrameData> EmptyEffectFrames = new ReadOnlyCollection<AbilityEffectFrameData>(Array.Empty<AbilityEffectFrameData>());
@@ -583,6 +725,79 @@ namespace Combat.Core.Battle
         }
     }
 
+    internal readonly struct ControlResistanceData
+    {
+        private ControlResistanceData(
+            int initialDurationBasisPoints,
+            int resistancePerApplicationBasisPoints,
+            int minimumDurationBasisPoints,
+            int resistanceWindowTicks)
+        {
+            IsConfigured = true;
+            InitialDurationBasisPoints = initialDurationBasisPoints;
+            ResistancePerApplicationBasisPoints =
+                resistancePerApplicationBasisPoints;
+            MinimumDurationBasisPoints = minimumDurationBasisPoints;
+            ResistanceWindowTicks = resistanceWindowTicks;
+        }
+
+        public bool IsConfigured { get; }
+        public int InitialDurationBasisPoints { get; }
+        public int ResistancePerApplicationBasisPoints { get; }
+        public int MinimumDurationBasisPoints { get; }
+        public int ResistanceWindowTicks { get; }
+        public bool HasIncrementalResistance =>
+            IsConfigured && ResistancePerApplicationBasisPoints > 0;
+
+        public static ControlResistanceData Configured(
+            int initialDurationBasisPoints,
+            int resistancePerApplicationBasisPoints,
+            int minimumDurationBasisPoints,
+            int resistanceWindowTicks)
+        {
+            var definition = new ControlResistanceDefinition(
+                initialDurationBasisPoints,
+                resistancePerApplicationBasisPoints,
+                minimumDurationBasisPoints,
+                resistanceWindowTicks);
+            return FromDefinition(definition);
+        }
+
+        public static ControlResistanceData FromDefinition(
+            ControlResistanceDefinition definition)
+        {
+            if (definition == null
+                || ReferenceEquals(
+                    definition,
+                    ControlResistanceDefinition.Unmodified))
+            {
+                return default;
+            }
+
+            return new ControlResistanceData(
+                definition.InitialDurationBasisPoints,
+                definition.ResistancePerApplicationBasisPoints,
+                definition.MinimumDurationBasisPoints,
+                definition.ResistanceWindowTicks);
+        }
+
+        public int ResolveDurationBasisPoints(int priorApplicationCount)
+        {
+            if (!IsConfigured)
+            {
+                return 10000;
+            }
+
+            long reduction =
+                (long)ResistancePerApplicationBasisPoints
+                * Math.Max(0, priorApplicationCount);
+            long resolved = InitialDurationBasisPoints - reduction;
+            return resolved <= MinimumDurationBasisPoints
+                ? MinimumDurationBasisPoints
+                : (int)resolved;
+        }
+    }
+
     internal readonly struct CombatantSpawnData
     {
         private readonly AbilitySpawnData _basicAbility;
@@ -619,7 +834,8 @@ namespace Combat.Core.Battle
             AbilitySpawnData basicAbility,
             IReadOnlyList<AbilitySpawnData> abilities,
             BrainSpawnData brain,
-            TargetingBehaviorSpawnData targetingBehavior)
+            TargetingBehaviorSpawnData targetingBehavior,
+            ControlResistanceData controlResistance = default)
             : this(
                 teamId,
                 definitionId,
@@ -629,7 +845,8 @@ namespace Combat.Core.Battle
                 basicAbility,
                 abilities,
                 brain,
-                targetingBehavior)
+                targetingBehavior,
+                controlResistance)
         {
         }
 
@@ -661,7 +878,35 @@ namespace Combat.Core.Battle
             AbilitySpawnData basicAbility,
             IReadOnlyList<AbilitySpawnData> abilities,
             BrainSpawnData brain,
-            TargetingBehaviorSpawnData targetingBehavior)
+            TargetingBehaviorSpawnData targetingBehavior,
+            ControlResistanceData controlResistance = default)
+            : this(
+                teamId,
+                definitionId,
+                position,
+                radius,
+                baseStats,
+                ResolveFullHealth(baseStats, definitionId),
+                basicAbility,
+                abilities,
+                brain,
+                targetingBehavior,
+                controlResistance)
+        {
+        }
+
+        public CombatantSpawnData(
+            TeamId teamId,
+            string definitionId,
+            BattleVector2 position,
+            BattleScalar radius,
+            BattleStatBlock baseStats,
+            int currentHealth,
+            AbilitySpawnData basicAbility,
+            IReadOnlyList<AbilitySpawnData> abilities,
+            BrainSpawnData brain,
+            TargetingBehaviorSpawnData targetingBehavior,
+            ControlResistanceData controlResistance = default)
         {
             TeamId = teamId;
             DefinitionId = string.IsNullOrWhiteSpace(definitionId) ? throw new ArgumentException("Combatant definition id is required.", nameof(definitionId)) : definitionId;
@@ -669,9 +914,17 @@ namespace Combat.Core.Battle
             Radius = radius >= BattleScalar.Zero ? radius : throw new ArgumentOutOfRangeException(nameof(radius));
             BaseStats = baseStats ?? throw new ArgumentNullException(nameof(baseStats));
             ValidateRequiredStats(BaseStats, DefinitionId);
+            int maxHealth = BaseStats.RequireInt(BattleStatId.MaxHealth, DefinitionId);
+            CurrentHealth = currentHealth > 0 && currentHealth <= maxHealth
+                ? currentHealth
+                : throw new ArgumentOutOfRangeException(
+                    nameof(currentHealth),
+                    currentHealth,
+                    $"Current health must be between 1 and {maxHealth}.");
             _basicAbility = CopyAbility(basicAbility);
             Brain = brain;
             TargetingBehavior = targetingBehavior;
+            ControlResistance = controlResistance;
             _abilities = CopyAbilities(abilities);
             _readOnlyAbilities = new ReadOnlyCollection<AbilitySpawnData>(_abilities);
         }
@@ -680,12 +933,14 @@ namespace Combat.Core.Battle
         public string DefinitionId { get; }
         public BattleVector2 Position { get; }
         public int MaxHealth => BaseStats.RequireInt(BattleStatId.MaxHealth, DefinitionId);
+        public int CurrentHealth { get; }
         public BattleScalar Radius { get; }
         public BattleScalar MoveSpeed => BaseStats.RequireScalar(BattleStatId.MoveSpeed, DefinitionId);
         public BattleStatBlock BaseStats { get; }
         public AbilitySpawnData BasicAbility => _basicAbility;
         public BrainSpawnData Brain { get; }
         public TargetingBehaviorSpawnData TargetingBehavior { get; }
+        public ControlResistanceData ControlResistance { get; }
         public IReadOnlyList<AbilitySpawnData> Abilities => _readOnlyAbilities ?? EmptyAbilities;
 
         private static readonly ReadOnlyCollection<AbilitySpawnData> EmptyAbilities = new ReadOnlyCollection<AbilitySpawnData>(Array.Empty<AbilitySpawnData>());
@@ -707,6 +962,16 @@ namespace Combat.Core.Battle
                 new BattleStatEntry(BattleStatId.MaxHealth, maxHealth),
                 new BattleStatEntry(BattleStatId.MoveSpeed, moveSpeed.ToFloat())
             });
+        }
+
+        private static int ResolveFullHealth(BattleStatBlock baseStats, string definitionId)
+        {
+            if (baseStats == null)
+            {
+                throw new ArgumentNullException(nameof(baseStats));
+            }
+
+            return baseStats.RequireInt(BattleStatId.MaxHealth, definitionId);
         }
 
         private static void ValidateRequiredStats(BattleStatBlock stats, string definitionId)
@@ -752,7 +1017,11 @@ namespace Combat.Core.Battle
                 ability.RecoveryTicks,
                 ability.TargetSelection,
                 ability.EffectFrames,
-                ability.ActionLocks);
+                ability.ActionLocks,
+                ability.ActivationCondition,
+                ability.MaxUsesPerBattle,
+                ability.LineOfSightMode,
+                ability.InitialCooldownTicks);
         }
     }
 }

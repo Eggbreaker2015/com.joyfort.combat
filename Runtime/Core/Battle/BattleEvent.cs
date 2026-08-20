@@ -34,7 +34,13 @@ namespace Combat.Core.Battle
             string effectStatusId,
             ProjectileId effectProjectileId,
             IReadOnlyList<string> damageTags,
-            BattleActionLocks actionLocks = BattleActionLocks.None)
+            BattleActionLocks actionLocks = BattleActionLocks.None,
+            int orderRevision = 0,
+            BattleUnitOrder unitOrder = default,
+            UnitOrderRejectionReason orderRejectionReason =
+                UnitOrderRejectionReason.None,
+            int barrierRemaining = 0,
+            ProjectileCategory projectileCategory = ProjectileCategory.WorldTrajectory)
         {
             Type = type;
             Sequence = sequence;
@@ -58,6 +64,14 @@ namespace Combat.Core.Battle
             EffectStatusId = effectStatusId;
             EffectProjectileId = effectProjectileId;
             ActionLocks = actionLocks;
+            OrderRevision = orderRevision;
+            UnitOrder = unitOrder;
+            OrderRejectionReason = orderRejectionReason;
+            BarrierRemaining = barrierRemaining >= 0
+                ? barrierRemaining
+                : throw new ArgumentOutOfRangeException(
+                    nameof(barrierRemaining));
+            ProjectileCategory = projectileCategory;
             _damageTags = CopyDamageTags(damageTags);
             _readOnlyDamageTags = _damageTags.Length == 0
                 ? EmptyDamageTags
@@ -86,6 +100,11 @@ namespace Combat.Core.Battle
         public string EffectStatusId { get; }
         public ProjectileId EffectProjectileId { get; }
         public BattleActionLocks ActionLocks { get; }
+        public int OrderRevision { get; }
+        public BattleUnitOrder UnitOrder { get; }
+        public UnitOrderRejectionReason OrderRejectionReason { get; }
+        public int BarrierRemaining { get; }
+        public ProjectileCategory ProjectileCategory { get; }
         public IReadOnlyList<string> DamageTags => _readOnlyDamageTags ?? EmptyDamageTags;
 
         public static BattleEvent UnitSpawned(int sequence, BattleTick tick, UnitId unitId, TeamId teamId, string definitionId, BattleVector2 position)
@@ -116,6 +135,118 @@ namespace Combat.Core.Battle
         public static BattleEvent UnitDeployed(int sequence, BattleTick tick, UnitId unitId, TeamId teamId)
         {
             return new BattleEvent(BattleEventType.UnitDeployed, sequence, tick, unitId, teamId, default, default, default, default, default, 0, default, null, null, default, BattleEffectSourceKind.Unknown, false, default, null, null, default, null);
+        }
+
+        public static BattleEvent UnitOrderAccepted(
+            int sequence,
+            BattleTick tick,
+            UnitId unitId,
+            TeamId teamId,
+            int orderRevision,
+            BattleUnitOrder order)
+        {
+            return new BattleEvent(
+                BattleEventType.UnitOrderAccepted,
+                sequence,
+                tick,
+                unitId,
+                teamId,
+                default,
+                default,
+                default,
+                default,
+                default,
+                0,
+                default,
+                null,
+                null,
+                default,
+                BattleEffectSourceKind.Unknown,
+                false,
+                default,
+                null,
+                null,
+                default,
+                null,
+                orderRevision: orderRevision,
+                unitOrder: order);
+        }
+
+        public static BattleEvent UnitOrderCompleted(
+            int sequence,
+            BattleTick tick,
+            UnitId unitId,
+            TeamId teamId,
+            int orderRevision,
+            BattleUnitOrder order)
+        {
+            return new BattleEvent(
+                BattleEventType.UnitOrderCompleted,
+                sequence,
+                tick,
+                unitId,
+                teamId,
+                default,
+                default,
+                default,
+                default,
+                default,
+                0,
+                default,
+                null,
+                null,
+                default,
+                BattleEffectSourceKind.Unknown,
+                false,
+                default,
+                null,
+                null,
+                default,
+                null,
+                orderRevision: orderRevision,
+                unitOrder: order);
+        }
+
+        public static BattleEvent UnitOrderRejected(
+            int sequence,
+            BattleTick tick,
+            UnitId unitId,
+            TeamId teamId,
+            int currentOrderRevision,
+            BattleUnitOrder rejectedOrder,
+            UnitOrderRejectionReason reason)
+        {
+            if (reason == UnitOrderRejectionReason.None)
+            {
+                throw new ArgumentOutOfRangeException(nameof(reason));
+            }
+
+            return new BattleEvent(
+                BattleEventType.UnitOrderRejected,
+                sequence,
+                tick,
+                unitId,
+                teamId,
+                default,
+                default,
+                default,
+                default,
+                default,
+                0,
+                default,
+                null,
+                null,
+                default,
+                BattleEffectSourceKind.Unknown,
+                false,
+                default,
+                null,
+                null,
+                default,
+                null,
+                orderRevision: currentOrderRevision,
+                unitOrder: rejectedOrder,
+                orderRejectionReason: reason);
         }
 
         public static BattleEvent AbilityStarted(
@@ -185,6 +316,53 @@ namespace Combat.Core.Battle
                 context.DamageTags);
         }
 
+        public static BattleEvent DamageAbsorbed(
+            int sequence,
+            BattleTick tick,
+            UnitId sourceUnitId,
+            UnitId targetUnitId,
+            int amount,
+            string statusId,
+            StatusPolarity statusPolarity,
+            int barrierRemaining,
+            BattleEffectContext context)
+        {
+            if (amount <= 0)
+            {
+                throw new ArgumentOutOfRangeException(nameof(amount));
+            }
+
+            if (string.IsNullOrWhiteSpace(statusId))
+            {
+                throw new ArgumentException("Barrier status id is required.", nameof(statusId));
+            }
+
+            return new BattleEvent(
+                BattleEventType.DamageAbsorbed,
+                sequence,
+                tick,
+                sourceUnitId,
+                default,
+                targetUnitId,
+                sourceUnitId,
+                default,
+                default,
+                default,
+                amount,
+                default,
+                null,
+                statusId,
+                statusPolarity,
+                context.SourceKind,
+                context.HasEffectType,
+                context.EffectType,
+                context.AbilityId,
+                context.StatusId,
+                context.ProjectileId,
+                context.DamageTags,
+                barrierRemaining: barrierRemaining);
+        }
+
         public static BattleEvent HealingApplied(int sequence, BattleTick tick, UnitId sourceUnitId, UnitId targetUnitId, int amount, BattleEffectContext context)
         {
             return new BattleEvent(
@@ -217,9 +395,16 @@ namespace Combat.Core.Battle
             return new BattleEvent(BattleEventType.UnitDied, sequence, tick, unitId, teamId, default, default, default, default, default, 0, default, null, null, default, BattleEffectSourceKind.Unknown, false, default, null, null, default, null);
         }
 
-        public static BattleEvent ProjectileSpawned(int sequence, BattleTick tick, ProjectileId projectileId, TeamId teamId, UnitId sourceUnitId, BattleVector2 position)
+        public static BattleEvent ProjectileSpawned(
+            int sequence,
+            BattleTick tick,
+            ProjectileId projectileId,
+            TeamId teamId,
+            UnitId sourceUnitId,
+            BattleVector2 position,
+            ProjectileCategory category = ProjectileCategory.WorldTrajectory)
         {
-            return new BattleEvent(BattleEventType.ProjectileSpawned, sequence, tick, default, teamId, default, sourceUnitId, projectileId, position, default, 0, default, null, null, default, BattleEffectSourceKind.Unknown, false, default, null, null, default, null);
+            return new BattleEvent(BattleEventType.ProjectileSpawned, sequence, tick, default, teamId, default, sourceUnitId, projectileId, position, default, 0, default, null, null, default, BattleEffectSourceKind.Unknown, false, default, null, null, default, null, projectileCategory: category);
         }
 
         public static BattleEvent ProjectileMoved(int sequence, BattleTick tick, ProjectileId projectileId, BattleVector2 position)
@@ -245,6 +430,11 @@ namespace Combat.Core.Battle
         public static BattleEvent StatusApplied(int sequence, BattleTick tick, UnitId sourceUnitId, UnitId targetUnitId, string statusId, StatusPolarity polarity)
         {
             return new BattleEvent(BattleEventType.StatusApplied, sequence, tick, targetUnitId, default, targetUnitId, sourceUnitId, default, default, default, 0, default, null, statusId, polarity, BattleEffectSourceKind.Unknown, false, default, null, null, default, null);
+        }
+
+        public static BattleEvent StatusResisted(int sequence, BattleTick tick, UnitId sourceUnitId, UnitId targetUnitId, string statusId, StatusPolarity polarity)
+        {
+            return new BattleEvent(BattleEventType.StatusResisted, sequence, tick, targetUnitId, default, targetUnitId, sourceUnitId, default, default, default, 0, default, null, statusId, polarity, BattleEffectSourceKind.Unknown, false, default, null, null, default, null);
         }
 
         public static BattleEvent StatusExpired(int sequence, BattleTick tick, UnitId unitId, string statusId, StatusPolarity polarity)

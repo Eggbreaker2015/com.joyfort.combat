@@ -54,7 +54,9 @@ flowchart TD
 2. 立即消费构造产生的 `InitialOutput.Events`。
 3. 每个固定战斗 Tick 调用一次 `TickOnce(BattleInputFrame)`。
 4. 在下一次可能清空事件缓冲区的操作前同步消费 `BattleStepOutput.Events`。
-5. 使用 `BattleResult` 和只读 unit runtime snapshot 构建上层玩法状态。
+5. 使用 `BattleInstance.CurrentTick`、`IsFinished`、`BattleResult` 和 `TryGetUnitRuntimeSnapshot(...)` 构建上层玩法状态。
+
+`BattleInstance` 实现 `IBattleRuntimeSnapshotSource`，并直接提供 `CurrentTick`、`SecondsPerTick`、`MaxTicks` 与 `IsFinished`。它不公开内部 `BattleSimulation`；需要更窄 application seam 的消费项目可以在这些只读成员上再定义自己的 gateway。
 
 `BattleStepOutput.Events` 是当前 simulation event buffer 的同步视图，不是长期拥有的事件集合。消费项目如果需要缓存、回放或跨层传递，必须先复制事件。
 
@@ -146,7 +148,7 @@ flowchart LR
 - UI、输入设备适配、场景组合和依赖注入。
 - 具体单位、技能、状态、projectile、scenario 和表现资产。
 
-消费项目可以直接组合 `BattleInstance`，也可以定义窄 application gateway。Gateway 不应暴露 `BattleWorld`、`EntityId`、component storage、command buffer 或显示实现。
+消费项目可以直接组合 `BattleInstance`，也可以定义窄 application gateway。Gateway 不应暴露 `BattleSimulation`、`BattleWorld`、`EntityId`、component storage、command buffer 或显示实现。
 
 ## 扩展原则
 
@@ -160,7 +162,7 @@ flowchart LR
 ## 当前限制
 
 - Core 自动胜负只支持“至少一个单位存活且只剩一个队伍”；复杂关卡胜负应由消费项目编排或扩展 `VictorySystem`。
-- LocalAvoidance 已实现但默认关闭，不提供静态障碍导航或攻击位置预约。
-- Spatial 静态地图 Authoring 已存在，但默认没有 runtime consumer。
+- LocalAvoidance 已实现但默认关闭；最终单位位移会对静态 Blocking entry 做 sweep，但 Combat 不提供全局路径或攻击位置预约。
+- Spatial 静态地图由 Battle runtime 消费，用于初始 LOS、最终位移防穿透和世界轨迹弹体撞墙；消费项目仍负责全局 waypoint/path。
 - projectile 当前为线性运动，支持首次命中销毁和有限穿透，不支持反弹、无限穿透或同目标重复命中冷却。
 - action 支持多 effect frame 和 action locks，但尚无通用 interruption policy、channeling 或 moving cast。

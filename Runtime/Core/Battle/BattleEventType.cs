@@ -6,6 +6,7 @@ namespace Combat.Core.Battle
         UnitMoved,
         UnitFacingChanged,
         DamageApplied,
+        DamageAbsorbed,
         HealingApplied,
         UnitDied,
         ProjectileSpawned,
@@ -19,6 +20,10 @@ namespace Combat.Core.Battle
         AbilityReleased,
         AbilityEnded,
         UnitGarrisoned,
-        UnitDeployed
+        UnitDeployed,
+        UnitOrderAccepted,
+        UnitOrderCompleted,
+        UnitOrderRejected,
+        StatusResisted
     }
 }

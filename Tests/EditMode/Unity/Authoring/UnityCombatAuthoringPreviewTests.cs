@@ -284,7 +284,7 @@ namespace Combat.Tests.Unity.Authoring
                     "_initialSpawns", BindingFlags.Instance | BindingFlags.NonPublic)
                 .SetValue(scenario, new[]
                 {
-                    new SpawnEntry(1, combatant, Vector2.zero)
+                    new SpawnEntry(1, combatant, Vector2.zero, currentHealth: 10)
                 });
             var gameObject = new GameObject("Bootstrap");
             UnityCombatBootstrap bootstrap = gameObject.AddComponent<UnityCombatBootstrap>();
@@ -399,6 +399,7 @@ namespace Combat.Tests.Unity.Authoring
             public void SetUnitVisibility(UnitId unitId, bool isVisible) { }
             public void PlayAction(ActionViewSnapshot snapshot) { }
             public void PlayHit(DamageViewSnapshot snapshot) { }
+            public void PlayBarrier(BarrierViewSnapshot snapshot) { }
             public void PlayHeal(HealingViewSnapshot snapshot) { }
             public void DestroyUnit(UnitId unitId) { }
             public void CreateProjectile(ProjectileViewSnapshot snapshot) { }

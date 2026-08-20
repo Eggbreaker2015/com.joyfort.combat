@@ -42,7 +42,14 @@ namespace Combat.Core.Battle
                 modifiers,
                 triggers,
                 status.MaxStacks,
-                status.StackPolicy);
+                status.StackPolicy,
+                status.BarrierCapacity,
+                status.TargetingOverride,
+                status.TargetingPriority,
+                status.BarrierMaximumBasisPoints,
+                status.Potency,
+                status.ControlEffect,
+                status.ControlProtectionTicks);
         }
     }
 }

@@ -1,12 +1,12 @@
 # Battle Condition 参考
 
-Battle Condition 是 Core 中只读、不可变、可编译的 predicate program。当前主要作为 status trigger gate，但模型不依赖 Unity authoring object tree。
+Battle Condition 是 Core 中只读、不可变、可编译的 predicate program。当前同时用于 status trigger gate 与 ability activation，不依赖 Unity authoring object tree。
 
 ## 数据链
 
 ```mermaid
 flowchart TD
-    Authoring["StatusConfigAsset<br/>polymorphic operand/filter"]
+    Authoring["Status / Ability ConfigAsset<br/>polymorphic operand/filter"]
     Converter["BattleAuthoringConverter"]
     Group["BattleConditionGroup"]
     Compiler["BattleConditionCompiler"]
@@ -71,6 +71,7 @@ flowchart TD
 | `StatusStackCount(subject, filter)` | `Int` | 匹配 status 的 StackCount 总和 |
 | `StatValue(subject, stat)` | `Scalar` | effective `MoveSpeed` 或 `MaxHealth` |
 | `DistanceBetween(a, b)` | `Scalar` | `BattleVector2.DistanceScalar` |
+| `NearbyUnitCount(subject, radius, teamFilter)` | `Int` | 不分配地统计半径内存活单位，排除 subject 本身 |
 
 Status filter：
 

@@ -149,7 +149,12 @@ namespace Combat.Core.Battle
 
             ability = abilities.Abilities[action.AbilityIndex];
             sourceKind = GetAbilitySourceKind(action.AbilityIndex);
-            return AbilityTargeting.IsValidExplicitTarget(world, source, action.Target, ability);
+            return AbilityTargeting.IsValidExplicitTarget(
+                world,
+                source,
+                action.Target,
+                ability,
+                requireInitialLineOfSight: false);
         }
 
         private static void WriteAbilityEnded(

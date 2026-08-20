@@ -35,7 +35,8 @@ namespace Combat.Core.Battle
             UnitId targetUnitId,
             float moveSpeed,
             IReadOnlyList<AbilityRuntimeSnapshot> abilities,
-            IReadOnlyList<StatusRuntimeSnapshot> statuses)
+            IReadOnlyList<StatusRuntimeSnapshot> statuses,
+            UnitOrderSnapshot unitOrder)
             : this(
                 tick,
                 unitId,
@@ -56,7 +57,8 @@ namespace Combat.Core.Battle
                 targetUnitId,
                 moveSpeed,
                 abilities,
-                statuses)
+                statuses,
+                unitOrder)
         {
         }
 
@@ -80,7 +82,8 @@ namespace Combat.Core.Battle
             UnitId targetUnitId,
             float moveSpeed,
             IReadOnlyList<AbilityRuntimeSnapshot> abilities,
-            IReadOnlyList<StatusRuntimeSnapshot> statuses)
+            IReadOnlyList<StatusRuntimeSnapshot> statuses,
+            UnitOrderSnapshot unitOrder)
         {
             Tick = tick;
             UnitId = unitId;
@@ -100,6 +103,7 @@ namespace Combat.Core.Battle
             HasTarget = hasTarget;
             TargetUnitId = targetUnitId;
             MoveSpeed = moveSpeed;
+            UnitOrder = unitOrder;
             _abilities = CopyList(abilities, nameof(abilities));
             _readOnlyAbilities = new ReadOnlyCollection<AbilityRuntimeSnapshot>(_abilities);
             _statuses = CopyList(statuses, nameof(statuses));
@@ -124,6 +128,7 @@ namespace Combat.Core.Battle
         public bool HasTarget { get; }
         public UnitId TargetUnitId { get; }
         public float MoveSpeed { get; }
+        public UnitOrderSnapshot UnitOrder { get; }
         public IReadOnlyList<AbilityRuntimeSnapshot> Abilities => _readOnlyAbilities ?? EmptyAbilities;
         public IReadOnlyList<StatusRuntimeSnapshot> Statuses => _readOnlyStatuses ?? EmptyStatuses;
 
@@ -150,6 +155,29 @@ namespace Combat.Core.Battle
     public readonly struct AbilityRuntimeSnapshot
     {
         public AbilityRuntimeSnapshot(int slotIndex, bool isBasic, string id, float range, int damage, int cooldownTicks, int cooldownRemainingTicks)
+            : this(
+                slotIndex,
+                isBasic,
+                id,
+                range,
+                damage,
+                cooldownTicks,
+                cooldownRemainingTicks,
+                maxUsesPerBattle: 0,
+                usesRemaining: 0)
+        {
+        }
+
+        public AbilityRuntimeSnapshot(
+            int slotIndex,
+            bool isBasic,
+            string id,
+            float range,
+            int damage,
+            int cooldownTicks,
+            int cooldownRemainingTicks,
+            int maxUsesPerBattle,
+            int usesRemaining)
         {
             SlotIndex = slotIndex >= 0 ? slotIndex : throw new ArgumentOutOfRangeException(nameof(slotIndex));
             IsBasic = isBasic;
@@ -158,6 +186,13 @@ namespace Combat.Core.Battle
             Damage = damage >= 0 ? damage : throw new ArgumentOutOfRangeException(nameof(damage));
             CooldownTicks = cooldownTicks >= 0 ? cooldownTicks : throw new ArgumentOutOfRangeException(nameof(cooldownTicks));
             CooldownRemainingTicks = cooldownRemainingTicks >= 0 ? cooldownRemainingTicks : throw new ArgumentOutOfRangeException(nameof(cooldownRemainingTicks));
+            MaxUsesPerBattle = maxUsesPerBattle >= 0
+                ? maxUsesPerBattle
+                : throw new ArgumentOutOfRangeException(nameof(maxUsesPerBattle));
+            UsesRemaining = usesRemaining >= 0
+                && (MaxUsesPerBattle == 0 || usesRemaining <= MaxUsesPerBattle)
+                ? usesRemaining
+                : throw new ArgumentOutOfRangeException(nameof(usesRemaining));
         }
 
         public int SlotIndex { get; }
@@ -167,6 +202,9 @@ namespace Combat.Core.Battle
         public int Damage { get; }
         public int CooldownTicks { get; }
         public int CooldownRemainingTicks { get; }
+        public int MaxUsesPerBattle { get; }
+        public int UsesRemaining { get; }
+        public bool HasUseLimit => MaxUsesPerBattle > 0;
     }
 
     public readonly struct StatusRuntimeSnapshot

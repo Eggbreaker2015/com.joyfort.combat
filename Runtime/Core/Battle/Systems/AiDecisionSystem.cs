@@ -15,7 +15,7 @@ namespace Combat.Core.Battle
                     continue;
                 }
 
-                BrainState nextState = ResolveState(world, entity);
+                BrainState nextState = ResolveState(world, entity, tick);
                 if (nextState != brain.State)
                 {
                     world.BrainComponents.Set(entity, brain.WithState(nextState, tick));
@@ -23,7 +23,10 @@ namespace Combat.Core.Battle
             }
         }
 
-        private static BrainState ResolveState(BattleWorld world, EntityId entity)
+        private static BrainState ResolveState(
+            BattleWorld world,
+            EntityId entity,
+            BattleTick tick)
         {
             if (!world.IsAliveUnit(entity))
             {
@@ -44,8 +47,14 @@ namespace Combat.Core.Battle
                 return BrainState.Idle;
             }
 
-            BattleScalar distance = BattleVector2.DistanceScalar(position.Position, targetPosition.Position);
-            return AbilityEngagement.HasReadyAbilityInRange(abilities, distance) ? BrainState.Attack : BrainState.Chase;
+            return AutomaticAbilitySelector.TrySelectAfterCooldownTick(
+                    world,
+                    entity,
+                    abilities,
+                    tick,
+                    out _)
+                ? BrainState.Attack
+                : BrainState.Chase;
         }
     }
 }

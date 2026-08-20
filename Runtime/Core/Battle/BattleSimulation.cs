@@ -12,7 +12,7 @@ namespace Combat.Core.Battle
         private readonly ProjectileSystem.Scratch _projectileSystemScratch = new ProjectileSystem.Scratch();
         private readonly MovementSystem.Scratch _movementSystemScratch =
             new MovementSystem.Scratch();
-        private readonly BattleWorld _world = new BattleWorld();
+        private readonly BattleWorld _world;
         private readonly BattlePerformanceRecorder _performanceRecorder;
         private int _nextUnitIdValue = 1;
 
@@ -24,6 +24,7 @@ namespace Combat.Core.Battle
         public BattleSimulation(BattleConfig config, BattlePerformanceRecorder performanceRecorder)
         {
             _config = config ?? throw new ArgumentNullException(nameof(config));
+            _world = new BattleWorld(_config.SpatialMap);
             _performanceRecorder = performanceRecorder;
             CurrentTick = new BattleTick(0);
             SpawnInitialCombatants();
@@ -148,8 +149,15 @@ namespace Combat.Core.Battle
         internal void FinishBattle(TeamId winningTeam)
         {
             IsFinished = true;
-            _events.Write(BattleEvent.BattleEnded(_eventSequence.Next(), CurrentTick, winningTeam));
+            _world.ClearActiveStatuses(
+                _events,
+                _eventSequence,
+                CurrentTick);
             _world.DestroyActiveProjectiles(_events, _eventSequence, CurrentTick);
+            _events.Write(BattleEvent.BattleEnded(
+                _eventSequence.Next(),
+                CurrentTick,
+                winningTeam));
         }
 
         private void SpawnInitialCombatants()
@@ -175,10 +183,14 @@ namespace Combat.Core.Battle
             var abilities = new AbilitySpawnData[definition.Abilities.Count];
             for (var i = 0; i < definition.Abilities.Count; i++)
             {
-                abilities[i] = CreateAbilitySpawnData(definition.Abilities[i]);
+                abilities[i] = CreateAbilitySpawnData(
+                    definition.Abilities[i],
+                    spawn.InitialSkillCooldownTicks);
             }
 
-            AbilitySpawnData basicAbility = CreateAbilitySpawnData(definition.BasicAbility);
+            AbilitySpawnData basicAbility = CreateAbilitySpawnData(
+                definition.BasicAbility,
+                initialCooldownTicks: 0);
             BattleStatBlock stats = definition.Stats;
             BrainSpawnData brain = definition.AiDefinition == null
                 ? BrainSpawnData.None
@@ -197,13 +209,18 @@ namespace Combat.Core.Battle
                 spawn.Position,
                 definition.Radius,
                 stats,
+                spawn.CurrentHealth,
                 basicAbility,
                 abilities,
                 brain,
-                targetingBehavior);
+                targetingBehavior,
+                ControlResistanceData.FromDefinition(
+                    definition.ControlResistance));
         }
 
-        private static AbilitySpawnData CreateAbilitySpawnData(AbilityDefinition ability)
+        private static AbilitySpawnData CreateAbilitySpawnData(
+            AbilityDefinition ability,
+            int initialCooldownTicks)
         {
             var frames = new AbilityEffectFrameData[ability.EffectFrames.Count];
             for (var frameIndex = 0; frameIndex < ability.EffectFrames.Count; frameIndex++)
@@ -226,7 +243,11 @@ namespace Combat.Core.Battle
                 ability.RecoveryTicks,
                 ability.TargetSelection,
                 frames,
-                ability.ActionLocks);
+                ability.ActionLocks,
+                ability.ActivationCondition,
+                ability.MaxUsesPerBattle,
+                ability.LineOfSightMode,
+                initialCooldownTicks);
         }
     }
 }

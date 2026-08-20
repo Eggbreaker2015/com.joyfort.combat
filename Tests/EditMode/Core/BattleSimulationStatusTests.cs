@@ -65,8 +65,8 @@ namespace Combat.Tests.Core
                 maxTicks: 10,
                 initialSpawns: new[]
                 {
-                    new InitialCombatantSpawn(new TeamId(1), caster, new BattleVector2(0f, 0f)),
-                    new InitialCombatantSpawn(new TeamId(2), target, new BattleVector2(1f, 0f))
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(1), caster, new BattleVector2(0f, 0f)),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(2), target, new BattleVector2(1f, 0f))
                 }));
 
             simulation.Step(BattleInputFrame.Empty);
@@ -126,6 +126,73 @@ namespace Combat.Tests.Core
             Assert.IsTrue(simulation.IsFinished);
         }
 
+        [Test]
+        public void Step_VictoryClearsStatusesAndNormalizesStatsBeforeBattleEnded()
+        {
+            CombatantDefinition hero = TestCombatants.Create(
+                "hero",
+                maxHealth: 10,
+                moveSpeed: 0f,
+                attackRange: 0f,
+                attackDamage: 0,
+                attackCooldownTicks: 1);
+            var simulation = new BattleSimulation(new BattleConfig(
+                ticksPerSecond: 1,
+                maxTicks: 10,
+                initialSpawns: new[]
+                {
+                    InitialCombatantSpawn.AtFullHealth(
+                        new TeamId(1),
+                        hero,
+                        BattleVector2.Zero)
+                }));
+            var temporaryMaxHealth = new StatusDefinition(
+                "temporary-max-health",
+                StatusPolarity.Buff,
+                durationTicks: 10,
+                tickIntervalTicks: 1,
+                periodicDamage: 0,
+                modifiers: new[]
+                {
+                    BattleModifierDefinition.Stat(
+                        BattleStatId.MaxHealth,
+                        BattleModifierOperation.Flat,
+                        BattleScalar.FromInt(5))
+                },
+                triggers: new BattleTriggerDefinition[0]);
+
+            Assert.IsTrue(simulation.ApplyStatus(
+                new UnitId(1),
+                new UnitId(1),
+                temporaryMaxHealth));
+            Assert.IsTrue(simulation.HealUnit(
+                new UnitId(1),
+                new UnitId(1),
+                amount: 5));
+            Assert.IsTrue(simulation.TryGetUnitRuntimeSnapshot(
+                new UnitId(1),
+                out UnitRuntimeSnapshot boosted));
+            Assert.AreEqual(15, boosted.MaxHealth);
+            Assert.AreEqual(15, boosted.CurrentHealth);
+
+            simulation.Step(BattleInputFrame.Empty);
+
+            int statusExpiredIndex = IndexOf(
+                simulation.Events,
+                BattleEventType.StatusExpired);
+            int battleEndedIndex = IndexOf(
+                simulation.Events,
+                BattleEventType.BattleEnded);
+            Assert.Less(statusExpiredIndex, battleEndedIndex);
+            Assert.AreEqual(simulation.Events.Count - 1, battleEndedIndex);
+            Assert.IsTrue(simulation.TryGetUnitRuntimeSnapshot(
+                new UnitId(1),
+                out UnitRuntimeSnapshot settled));
+            Assert.AreEqual(10, settled.MaxHealth);
+            Assert.AreEqual(10, settled.CurrentHealth);
+            Assert.That(settled.Statuses, Is.Empty);
+        }
+
         private static BattleSimulation CreateDuel(CombatantDefinition attacker, CombatantDefinition defender)
         {
             return new BattleSimulation(new BattleConfig(
@@ -133,8 +200,8 @@ namespace Combat.Tests.Core
                 maxTicks: 10,
                 initialSpawns: new[]
                 {
-                    new InitialCombatantSpawn(new TeamId(1), attacker, new BattleVector2(0f, 0f)),
-                    new InitialCombatantSpawn(new TeamId(2), defender, new BattleVector2(1f, 0f))
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(1), attacker, new BattleVector2(0f, 0f)),
+                    InitialCombatantSpawn.AtFullHealth(new TeamId(2), defender, new BattleVector2(1f, 0f))
                 }));
         }
 
